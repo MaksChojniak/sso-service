@@ -5,7 +5,6 @@ import uuid
 from django.apps import apps
 from django.http import JsonResponse
 from django.utils.text import capfirst
-from django.views.decorators.http import require_GET
 
 from .common import error, staff_access_error
 
@@ -71,7 +70,33 @@ def _serialize_instance(obj, fields):
     }
 
 
-@require_GET
+def _populate_instance_from_data(instance, data):
+    """Populate *instance* fields from *data* dict, respecting visible fields.
+    Handles foreign keys by assigning related objects via primary key.
+    """
+    model = type(instance)
+    for field in _get_visible_fields(model):
+        if field.name in EXCLUDED_FIELDS:
+            continue
+        if field.name not in data:
+            continue
+        raw = data[field.name]
+        if field.is_relation:
+            related_model = field.remote_field.model
+            try:
+                related_obj = related_model.objects.get(pk=raw)
+            except Exception:
+                continue
+            setattr(instance, field.name, related_obj)
+        else:
+            setattr(instance, field.name, raw)
+    return instance
+
+
+# ---------------------------------------------------------------------------
+# Concrete view functions (called from views/handlers.py)
+# ---------------------------------------------------------------------------
+
 def list_database_models(request):
     """GET /api/v1/admin/database/models"""
     err = staff_access_error(request)
@@ -89,7 +114,6 @@ def list_database_models(request):
     return JsonResponse({'models': models_data})
 
 
-@require_GET
 def get_database_model_rows(request, model_key):
     """GET /api/v1/admin/database/models/<model_key>"""
     err = staff_access_error(request)
@@ -127,8 +151,72 @@ def get_database_model_rows(request, model_key):
         'model': {
             'key': model_key,
             'label': model.__name__,
+            'pk_name': model._meta.pk.name,
         },
         'columns': columns,
         'rows': rows,
         'total_count': total_count,
     })
+
+
+def create_model_row(request, model_key):
+    """POST – create a new row for *model_key*."""
+    err = staff_access_error(request)
+    if err:
+        return err
+    model = _get_core_models().get(model_key)
+    if not model:
+        return error('Model not found.', 404)
+    try:
+        payload = json.loads(request.body)
+    except Exception:
+        return error('Invalid JSON body.', 400)
+    instance = model()
+    _populate_instance_from_data(instance, payload)
+    try:
+        instance.save()
+    except Exception as e:
+        return error(str(e), 400)
+    fields = _get_visible_fields(model)
+    return JsonResponse({'created': _serialize_instance(instance, fields)})
+
+
+def update_model_row(request, model_key, pk):
+    """PATCH/PUT – update an existing row identified by *pk*."""
+    err = staff_access_error(request)
+    if err:
+        return err
+    model = _get_core_models().get(model_key)
+    if not model:
+        return error('Model not found.', 404)
+    try:
+        instance = model.objects.get(pk=pk)
+    except model.DoesNotExist:
+        return error('Object not found.', 404)
+    try:
+        payload = json.loads(request.body)
+    except Exception:
+        return error('Invalid JSON body.', 400)
+    _populate_instance_from_data(instance, payload)
+    try:
+        instance.save()
+    except Exception as e:
+        return error(str(e), 400)
+    fields = _get_visible_fields(model)
+    return JsonResponse({'updated': _serialize_instance(instance, fields)})
+
+
+def delete_model_row(request, model_key, pk):
+    """DELETE – delete a row identified by *pk*."""
+    err = staff_access_error(request)
+    if err:
+        return err
+    model = _get_core_models().get(model_key)
+    if not model:
+        return error('Model not found.', 404)
+    try:
+        instance = model.objects.get(pk=pk)
+    except model.DoesNotExist:
+        return error('Object not found.', 404)
+    instance.delete()
+    return JsonResponse({'deleted': True})

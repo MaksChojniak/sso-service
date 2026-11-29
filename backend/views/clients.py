@@ -13,21 +13,6 @@ from validators.clients import ClientApplicationCreateForm, ClientApplicationUpd
 from .common import client_json, error, form_errors, request_data, staff_access_error
 
 
-@require_http_methods(['GET', 'POST'])
-def manage_clients(request):
-    if request.method == 'GET':
-        return list_clients(request)
-    return create_client(request)
-
-
-@require_http_methods(['GET', 'PATCH', 'PUT', 'DELETE'])
-def manage_client(request, client_id):
-    if request.method == 'GET':
-        return get_client(request, client_id)
-    if request.method in ('PATCH', 'PUT'):
-        return update_client(request, client_id)
-    return deactivate_client(request, client_id)
-
 
 @require_http_methods(['GET'])
 def list_clients(request):
