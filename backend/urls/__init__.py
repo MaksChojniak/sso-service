@@ -1,0 +1,1 @@
+"""Service URL configurations."""
