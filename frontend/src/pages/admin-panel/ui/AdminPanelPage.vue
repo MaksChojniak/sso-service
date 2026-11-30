@@ -34,6 +34,17 @@ interface DatabaseColumn {
   label: string
 }
 
+interface DatabaseFormField {
+  key: string
+  label: string
+  type: string
+  required: boolean
+  max_length: number | null
+  initial: unknown
+  choices?: { value: string | number; label: string }[]
+  options?: { value: string; label: string }[]
+}
+
 const activeSection = ref<'overview' | 'database'>('overview')
 
 const stats = ref<Stats>({
@@ -61,6 +72,18 @@ const tableTotalCount = ref(0)
 const isTableLoading = ref(false)
 const tableError = ref('')
 const tableSearch = ref('')
+const tablePkName = ref('id')
+const tableCreateAllowed = ref(false)
+const formFields = ref<DatabaseFormField[]>([])
+const formValues = ref<Record<string, Record<string, unknown>>>({})
+const rowEditorOpen = ref(false)
+const rowEditorMode = ref<'create' | 'edit'>('create')
+const editingRowKey = ref('')
+const rowEditorValues = ref<Record<string, unknown>>({})
+const rowEditorError = ref('')
+const rowEditorSaving = ref(false)
+const databaseActionError = ref('')
+const deletingRowKey = ref('')
 
 const filteredRows = computed(() => {
   const query = tableSearch.value.trim().toLowerCase()
@@ -100,6 +123,13 @@ async function fetchDatabaseModels() {
 async function fetchDatabaseTable(modelKey: string) {
   isTableLoading.value = true
   tableError.value = ''
+  selectedModelLabel.value = modelKey
+  tableCreateAllowed.value = false
+  tableColumns.value = []
+  formFields.value = []
+  formValues.value = {}
+  tableRows.value = []
+  tableTotalCount.value = 0
   const { data, error, status } = await apiRequest(`/api/v1/admin/database/models/${encodeURIComponent(modelKey)}`)
   if (handleAuthFailure(status)) return
   if (error) {
@@ -109,11 +139,171 @@ async function fetchDatabaseTable(modelKey: string) {
     tableTotalCount.value = 0
   } else if (data) {
     selectedModelLabel.value = data.model?.label || modelKey
+    tablePkName.value = data.model?.pk_name || 'id'
+    tableCreateAllowed.value = Boolean(data.model?.create_allowed)
     tableColumns.value = data.columns || []
+    formFields.value = data.form_fields || []
+    formValues.value = data.form_values || {}
     tableRows.value = data.rows || []
     tableTotalCount.value = data.total_count ?? 0
   }
   isTableLoading.value = false
+}
+
+function formatFormValue(field: DatabaseFormField, value: unknown): unknown {
+  if ((field.choices || field.options) && value !== null && value !== undefined) {
+    return String(value)
+  }
+  if (field.type === 'json') {
+    return JSON.stringify(value ?? field.initial ?? null, null, 2)
+  }
+  if (field.type === 'datetime-local' && typeof value === 'string') {
+    const date = new Date(value)
+    if (!Number.isNaN(date.getTime())) {
+      const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+      return localDate.toISOString().slice(0, 16)
+    }
+  }
+  if (field.type === 'date' && typeof value === 'string') {
+    return value.slice(0, 10)
+  }
+  if (field.type === 'relation' && value !== null && value !== undefined) {
+    return String(value)
+  }
+  return value ?? ''
+}
+
+function openCreateDatabaseRow() {
+  rowEditorMode.value = 'create'
+  editingRowKey.value = ''
+  rowEditorError.value = ''
+  rowEditorValues.value = Object.fromEntries(
+    formFields.value.map((field) => [
+      field.key,
+      formatFormValue(
+        field,
+        field.initial ?? (field.type === 'boolean' ? false : field.type === 'json' ? [] : ''),
+      ),
+    ]),
+  )
+  rowEditorOpen.value = true
+}
+
+function openEditDatabaseRow(row: Record<string, unknown>) {
+  const rowKey = String(row[tablePkName.value] ?? '')
+  const values = formValues.value[rowKey]
+  if (!values) {
+    databaseActionError.value = 'Could not load editable values for this record.'
+    return
+  }
+  rowEditorMode.value = 'edit'
+  editingRowKey.value = rowKey
+  rowEditorError.value = ''
+  rowEditorValues.value = Object.fromEntries(
+    formFields.value.map((field) => [
+      field.key,
+      formatFormValue(field, values[field.key]),
+    ]),
+  )
+  rowEditorOpen.value = true
+}
+
+function closeRowEditor() {
+  if (rowEditorSaving.value) return
+  rowEditorOpen.value = false
+  rowEditorError.value = ''
+}
+
+function fieldInputValue(fieldKey: string): string {
+  return String(rowEditorValues.value[fieldKey] ?? '')
+}
+
+function updateRowEditorValue(fieldKey: string, event: Event) {
+  const target = event.target
+  if (
+    !(target instanceof HTMLInputElement)
+    && !(target instanceof HTMLTextAreaElement)
+    && !(target instanceof HTMLSelectElement)
+  ) {
+    return
+  }
+  rowEditorValues.value[fieldKey] =
+    target instanceof HTMLInputElement && target.type === 'checkbox'
+      ? target.checked
+      : target.value
+}
+
+async function saveDatabaseRow() {
+  rowEditorError.value = ''
+  databaseActionError.value = ''
+  const payload: Record<string, unknown> = {}
+
+  for (const field of formFields.value) {
+    const value = rowEditorValues.value[field.key]
+    if (field.type === 'json' && typeof value === 'string' && value.trim()) {
+      try {
+        payload[field.key] = JSON.parse(value)
+      } catch {
+        rowEditorError.value = `${field.label} must contain valid JSON.`
+        return
+      }
+    } else {
+      payload[field.key] = value
+    }
+  }
+
+  rowEditorSaving.value = true
+  const collectionUrl = `/api/v1/admin/database/models/${encodeURIComponent(selectedModelKey.value)}`
+  const request = rowEditorMode.value === 'create'
+    ? await apiRequest(collectionUrl, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+    : await apiRequest(
+        `${collectionUrl}/${encodeURIComponent(editingRowKey.value)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        },
+      )
+  rowEditorSaving.value = false
+
+  if (handleAuthFailure(request.status)) return
+  if (request.error) {
+    rowEditorError.value = request.error
+    return
+  }
+
+  rowEditorOpen.value = false
+  await Promise.all([
+    fetchDatabaseTable(selectedModelKey.value),
+    fetchDatabaseModels(),
+  ])
+}
+
+async function deleteDatabaseRow(row: Record<string, unknown>) {
+  const rowKey = String(row[tablePkName.value] ?? '')
+  if (!rowKey || !window.confirm(`Delete this ${selectedModelLabel.value} record? This cannot be undone.`)) {
+    return
+  }
+
+  databaseActionError.value = ''
+  deletingRowKey.value = rowKey
+  const { error, status } = await apiRequest(
+    `/api/v1/admin/database/models/${encodeURIComponent(selectedModelKey.value)}/${encodeURIComponent(rowKey)}`,
+    { method: 'DELETE' },
+  )
+  deletingRowKey.value = ''
+  if (handleAuthFailure(status)) return
+  if (error) {
+    databaseActionError.value = error
+    return
+  }
+
+  await Promise.all([
+    fetchDatabaseTable(selectedModelKey.value),
+    fetchDatabaseModels(),
+  ])
 }
 
 function selectOverview() {
@@ -125,6 +315,7 @@ function selectDatabaseModel(modelKey: string) {
   activeSection.value = 'database'
   selectedModelKey.value = modelKey
   tableSearch.value = ''
+  databaseActionError.value = ''
   mobileNavigationOpen.value = false
   void fetchDatabaseTable(modelKey)
 }
@@ -418,9 +609,20 @@ onMounted(() => {
                 placeholder="Filter loaded rows..."
                 aria-label="Filter table rows"
               />
+              <button
+                v-if="tableCreateAllowed"
+                class="primary-btn"
+                type="button"
+                @click="openCreateDatabaseRow"
+              >
+                + Add record
+              </button>
             </div>
           </div>
 
+          <div v-if="databaseActionError" class="error-banner database-error">
+            {{ databaseActionError }}
+          </div>
           <div v-if="isTableLoading" class="state-msg">Loading table data...</div>
           <div v-else-if="tableError" class="state-msg error-text">{{ tableError }}</div>
           <div v-else-if="filteredRows.length === 0" class="state-msg">
@@ -431,10 +633,14 @@ onMounted(() => {
               <thead>
                 <tr>
                   <th v-for="col in tableColumns" :key="col.key">{{ col.label }}</th>
+                  <th class="row-actions-heading">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="(row, rowIdx) in filteredRows" :key="String(row.id ?? rowIdx)">
+                <tr
+                  v-for="(row, rowIdx) in filteredRows"
+                  :key="String(row[tablePkName] ?? rowIdx)"
+                >
                   <td v-for="col in tableColumns" :key="col.key">
                     <span
                       v-if="typeof row[col.key] === 'boolean'"
@@ -448,9 +654,104 @@ onMounted(() => {
                     </code>
                     <span v-else class="cell-value">{{ formatCellValue(row[col.key]) }}</span>
                   </td>
+                  <td class="row-actions">
+                    <button
+                      class="row-action-btn"
+                      type="button"
+                      :disabled="formFields.length === 0"
+                      @click="openEditDatabaseRow(row)"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      class="row-action-btn row-action-btn--danger"
+                      type="button"
+                      :disabled="deletingRowKey === String(row[tablePkName])"
+                      @click="deleteDatabaseRow(row)"
+                    >
+                      {{ deletingRowKey === String(row[tablePkName]) ? 'Deleting…' : 'Delete' }}
+                    </button>
+                  </td>
                 </tr>
               </tbody>
             </table>
+          </div>
+        </div>
+
+        <div v-if="rowEditorOpen" class="modal-backdrop">
+          <div class="modal-card database-editor-modal">
+            <div class="modal-header">
+              <h3>{{ rowEditorMode === 'create' ? 'Add record' : 'Edit record' }} — {{ selectedModelLabel }}</h3>
+              <button
+                class="close-btn"
+                type="button"
+                aria-label="Close"
+                :disabled="rowEditorSaving"
+                @click="closeRowEditor"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form class="modal-form" @submit.prevent="saveDatabaseRow">
+              <div v-if="rowEditorError" class="error-banner">{{ rowEditorError }}</div>
+
+              <label v-for="field in formFields" :key="field.key" class="modal-field">
+                <span>{{ field.label }}</span>
+                <input
+                  v-if="field.type === 'boolean'"
+                  :checked="rowEditorValues[field.key] === true"
+                  type="checkbox"
+                  @change="updateRowEditorValue(field.key, $event)"
+                />
+                <select
+                  v-else-if="field.choices || field.options"
+                  :value="fieldInputValue(field.key)"
+                  :required="field.required"
+                  @change="updateRowEditorValue(field.key, $event)"
+                >
+                  <option v-if="!field.required" value="">—</option>
+                  <option
+                    v-for="option in field.choices || field.options"
+                    :key="String(option.value)"
+                    :value="String(option.value)"
+                  >
+                    {{ option.label }}
+                  </option>
+                </select>
+                <textarea
+                  v-else-if="field.type === 'text' || field.type === 'json'"
+                  :value="fieldInputValue(field.key)"
+                  :required="field.required"
+                  :maxlength="field.max_length || undefined"
+                  :rows="field.type === 'json' ? 5 : 3"
+                  @input="updateRowEditorValue(field.key, $event)"
+                ></textarea>
+                <input
+                  v-else
+                  :value="fieldInputValue(field.key)"
+                  :type="field.type"
+                  :required="field.required"
+                  :maxlength="field.max_length || undefined"
+                  :step="field.type === 'number' ? 'any' : undefined"
+                  @input="updateRowEditorValue(field.key, $event)"
+                />
+              </label>
+
+              <div class="modal-actions">
+                <button
+                  class="secondary-btn"
+                  type="button"
+                  :disabled="rowEditorSaving"
+                  @click="closeRowEditor"
+                >
+                  Cancel
+                </button>
+                <button class="primary-btn" type="submit" :disabled="rowEditorSaving">
+                  {{ rowEditorSaving ? 'Saving…' : 'Save record' }}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       </section>
@@ -776,6 +1077,15 @@ onMounted(() => {
   gap: 8px;
 }
 
+.table-toolbar .primary-btn {
+  padding: 8px 12px;
+  white-space: nowrap;
+}
+
+.database-error {
+  margin: 16px 24px 0;
+}
+
 .table-search-input {
   width: 220px;
   max-width: 100%;
@@ -855,6 +1165,37 @@ onMounted(() => {
   color: #303b50;
 }
 
+.row-actions-heading {
+  min-width: 150px;
+}
+
+.row-actions {
+  white-space: nowrap;
+}
+
+.row-actions .row-action-btn + .row-action-btn {
+  margin-left: 8px;
+}
+
+.row-action-btn {
+  padding: 5px 8px;
+  border: 1px solid #dfe3ed;
+  border-radius: 4px;
+  background: #fff;
+  color: #59657b;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.row-action-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.row-action-btn--danger {
+  color: #b91c1c;
+}
+
 .client-id-code {
   font-family: monospace;
   background: #f4f5f9;
@@ -930,6 +1271,12 @@ onMounted(() => {
   box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
 }
 
+.database-editor-modal {
+  max-width: 640px;
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
 .modal-header {
   display: flex;
   align-items: center;
@@ -964,13 +1311,21 @@ onMounted(() => {
 }
 
 .modal-field input,
-.modal-field textarea {
+.modal-field textarea,
+.modal-field select {
   width: 100%;
   padding: 8px 12px;
   border: 1px solid #dfe3ed;
   border-radius: 6px;
   font-size: 13px;
   outline: none;
+}
+
+.modal-field input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--color-primary);
 }
 
 .modal-field textarea {

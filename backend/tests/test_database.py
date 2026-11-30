@@ -1,5 +1,8 @@
+import json
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.urls import reverse
 
 from models.models import ClientApplication, UserConsent
 
@@ -84,6 +87,94 @@ class AdminDatabasePreviewTests(TestCase):
         consents_res = self.client.get('/api/v1/admin/database/models/userconsent')
         self.assertEqual(consents_res.status_code, 200)
         self.assertEqual(consents_res.json()['total_count'], 1)
+        consent_data = consents_res.json()
+        self.assertIn('form_fields', consent_data)
+        self.assertIn('form_values', consent_data)
+        consent_pk = str(consent_data['rows'][0]['id'])
+        self.assertEqual(
+            consent_data['form_values'][consent_pk]['client'],
+            self.client_app.pk,
+        )
+        client_data = self.client.get(
+            '/api/v1/admin/database/models/clientapplication',
+        ).json()
+        self.assertFalse(client_data['model']['create_allowed'])
+        user_field_keys = [
+            field['key']
+            for field in self.client.get(
+                '/api/v1/admin/database/models/ssouser',
+            ).json()['form_fields']
+        ]
+        self.assertNotIn('password', user_field_keys)
+        self.assertNotIn('is_staff', user_field_keys)
+        self.assertNotIn('is_superuser', user_field_keys)
+        self.assertNotIn('is_admin_user', user_field_keys)
+
+    def test_admin_can_create_update_and_delete_model_rows(self):
+        self.client.force_login(self.admin)
+        new_user = User.objects.create_user(
+            email='second@example.com',
+            password='password123',
+        )
+        url = reverse('admin-database-model', args=['userconsent'])
+        payload = {
+            'client': self.client_app.pk,
+            'user': new_user.pk,
+            'granted_scopes': 'openid email',
+        }
+
+        created = self.client.post(
+            url,
+            data=json.dumps(payload),
+            content_type='application/json',
+        )
+        self.assertEqual(created.status_code, 201)
+        created_id = created.json()['created']['id']
+        consent = UserConsent.objects.get(pk=created_id)
+        self.assertEqual(consent.granted_scopes, 'openid email')
+
+        updated = self.client.patch(
+            reverse('admin-database-model-row', args=['userconsent', created_id]),
+            data=json.dumps({'granted_scopes': 'openid'}),
+            content_type='application/json',
+        )
+        self.assertEqual(updated.status_code, 200)
+        consent.refresh_from_db()
+        self.assertEqual(consent.granted_scopes, 'openid')
+
+        deleted = self.client.delete(
+            reverse('admin-database-model-row', args=['userconsent', created_id]),
+        )
+        self.assertEqual(deleted.status_code, 200)
+        self.assertFalse(UserConsent.objects.filter(pk=created_id).exists())
+
+    def test_database_mutations_validate_input_and_protect_sensitive_fields(self):
+        self.client.force_login(self.admin)
+
+        rejected_create = self.client.post(
+            reverse('admin-database-model', args=['clientapplication']),
+            data=json.dumps({'name': 'Incomplete'}),
+            content_type='application/json',
+        )
+        self.assertEqual(rejected_create.status_code, 400)
+
+        rejected_update = self.client.patch(
+            reverse('admin-database-model-row', args=['ssouser', self.user.pk]),
+            data=json.dumps({'is_superuser': True}),
+            content_type='application/json',
+        )
+        self.assertEqual(rejected_update.status_code, 400)
+
+        invalid_relation = self.client.post(
+            reverse('admin-database-model', args=['userconsent']),
+            data=json.dumps({
+                'client': 999999,
+                'user': self.user.pk,
+                'granted_scopes': 'openid',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(invalid_relation.status_code, 400)
 
     def test_unknown_model_returns_404(self):
         self.client.force_login(self.admin)
