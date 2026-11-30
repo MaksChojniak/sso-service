@@ -1,0 +1,44 @@
+from django.http import HttpResponseNotAllowed
+
+from views.oidc import (
+    authorize,
+    jwks,
+    openid_configuration,
+    token,
+    userinfo,
+)
+
+
+def handle_oidc_discovery(request):
+    """GET /.well-known/openid-configuration"""
+    if request.method == 'GET':
+        return openid_configuration(request)
+    return HttpResponseNotAllowed(['GET'])
+
+
+def handle_oidc_authorize(request):
+    """GET/POST /oidc/authorize"""
+    if request.method in ('GET', 'POST'):
+        return authorize(request)
+    return HttpResponseNotAllowed(['GET', 'POST'])
+
+
+def handle_oidc_token(request):
+    """POST /oidc/token"""
+    if request.method == 'POST':
+        return token(request)
+    return HttpResponseNotAllowed(['POST'])
+
+
+def handle_oidc_userinfo(request):
+    """GET /oidc/userinfo"""
+    if request.method == 'GET':
+        return userinfo(request)
+    return HttpResponseNotAllowed(['GET'])
+
+
+def handle_oidc_jwks(request):
+    """GET /oidc/.well-known/jwks.json"""
+    if request.method == 'GET':
+        return jwks(request)
+    return HttpResponseNotAllowed(['GET'])

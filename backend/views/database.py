@@ -94,7 +94,7 @@ def _populate_instance_from_data(instance, data):
 
 
 # ---------------------------------------------------------------------------
-# Concrete view functions (called from views/handlers.py)
+# Concrete view functions (called from handlers/database.py)
 # ---------------------------------------------------------------------------
 
 def list_database_models(request):

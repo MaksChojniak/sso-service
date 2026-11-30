@@ -1,29 +1,35 @@
 """
 URL configuration for the SSO service.
 
-Every route points to a handler in ``views.handlers``, which dispatches
+Every route points to a service-specific handler in ``handlers``, which dispatches
 to the appropriate concrete view function based on the HTTP method.
 """
 from django.contrib import admin
 from django.urls import path
 
-from views.handlers import (
+from handlers.auth import (
     # Auth
     handle_auth_register,
     handle_auth_login,
     handle_auth_logout,
     handle_auth_me,
     handle_admin_login,
+)
+from handlers.clients import (
     # Clients
     handle_clients,
     handle_client_detail,
     handle_client_rotate_secret,
     handle_client_rotate_keys,
     handle_clients_overview,
+)
+from handlers.database import (
     # Database
     handle_database_models,
     handle_database_model,
     handle_database_model_row,
+)
+from handlers.oidc import (
     # OIDC
     handle_oidc_discovery,
     handle_oidc_authorize,
