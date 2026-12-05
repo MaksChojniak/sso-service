@@ -58,6 +58,19 @@ const stats = ref<Stats>({
 })
 
 const clients = ref<ClientApp[]>([])
+const copiedClientId = ref('')
+
+async function copyClientId(clientId: string) {
+  try {
+    await navigator.clipboard.writeText(clientId)
+    copiedClientId.value = clientId
+    setTimeout(() => {
+      if (copiedClientId.value === clientId) copiedClientId.value = ''
+    }, 1500)
+  } catch {
+    /* clipboard unavailable */
+  }
+}
 const isLoading = ref(true)
 const newClientModalOpen = ref(false)
 const newClientName = ref('')
@@ -530,42 +543,95 @@ onMounted(() => {
         </div>
 
         <!-- Clients table -->
-        <div class="content-card">
+        <div class="content-card clients-card">
           <div class="card-header">
-            <h2>Registered Client Applications</h2>
-            <button class="refresh-btn" type="button" @click="fetchDashboard">Refresh</button>
+            <div class="card-title-group">
+              <h2>Registered Client Applications</h2>
+              <span v-if="!isLoading" class="row-count-pill">{{ clients.length }}</span>
+            </div>
+            <button class="refresh-btn" type="button" :disabled="isLoading" @click="fetchDashboard">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M16 10a6 6 0 1 1-1.8-4.3M16 4v3.5h-3.5" />
+              </svg>
+              Refresh
+            </button>
           </div>
 
-          <div v-if="isLoading" class="state-msg">Loading applications...</div>
-          <div v-else-if="clients.length === 0" class="state-msg">
-            No client applications registered yet. Click "+ Add Client Application" to register one.
+          <div v-if="isLoading" class="clients-skeleton" aria-busy="true" aria-label="Loading applications">
+            <div v-for="n in 3" :key="n" class="skeleton-row">
+              <span class="skeleton-cell"></span>
+              <span class="skeleton-cell"></span>
+              <span class="skeleton-cell"></span>
+              <span class="skeleton-cell"></span>
+            </div>
           </div>
-          <table v-else class="clients-table">
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Client ID</th>
-                <th>Service URL</th>
-                <th>Keys</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="c in clients" :key="c.client_id">
-                <td class="font-bold">{{ c.name }}</td>
-                <td><code class="client-id-code">{{ c.client_id }}</code></td>
-                <td><a :href="c.service_url" target="_blank" rel="noreferrer" class="link">{{ c.service_url }}</a></td>
-                <td>
-                  <span v-if="c.has_signing_key" class="badge badge-success">RSA 2048</span>
-                  <span v-else class="badge badge-warning">No Key</span>
-                </td>
-                <td>
-                  <span v-if="c.is_active" class="status-dot dot-active">Active</span>
-                  <span v-else class="status-dot dot-inactive">Inactive</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+
+          <div v-else-if="clients.length === 0" class="clients-empty">
+            <span class="clients-empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none">
+                <rect x="3" y="4" width="14" height="12" rx="2" />
+                <path d="M3 8h14" />
+              </svg>
+            </span>
+            <p class="clients-empty-title">No client applications yet</p>
+            <p class="clients-empty-desc">Register your first application to let it sign users in via SSO.</p>
+            <button class="empty-action-btn" type="button" @click="newClientModalOpen = true">
+              + Add Client Application
+            </button>
+          </div>
+
+          <div v-else class="table-scroll">
+            <table class="clients-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Client ID</th>
+                  <th>Service URL</th>
+                  <th>Keys</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="c in clients" :key="c.client_id" class="client-row">
+                  <td class="cell-name">{{ c.name }}</td>
+                  <td>
+                    <span class="code-cell">
+                      <code class="code-chip" :title="c.client_id">{{ c.client_id }}</code>
+                      <button
+                        class="inline-copy-btn"
+                        type="button"
+                        :aria-label="`Copy client ID ${c.client_id}`"
+                        @click="copyClientId(c.client_id)"
+                      >
+                        {{ copiedClientId === c.client_id ? 'Copied' : 'Copy' }}
+                      </button>
+                    </span>
+                  </td>
+                  <td>
+                    <a :href="c.service_url" target="_blank" rel="noreferrer" class="link cell-value" :title="c.service_url">
+                      {{ c.service_url }}
+                    </a>
+                  </td>
+                  <td>
+                    <span v-if="c.has_signing_key" class="bool-pill bool-pill--true">
+                      <span class="bool-dot"></span>RSA 2048
+                    </span>
+                    <span v-else class="bool-pill bool-pill--warn">
+                      <span class="bool-dot"></span>No key
+                    </span>
+                  </td>
+                  <td>
+                    <span v-if="c.is_active" class="bool-pill bool-pill--true">
+                      <span class="bool-dot"></span>Active
+                    </span>
+                    <span v-else class="bool-pill bool-pill--false">
+                      <span class="bool-dot"></span>Inactive
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
 
         <!-- Add Client Modal -->
@@ -1049,44 +1115,285 @@ onMounted(() => {
   font-weight: 650;
 }
 
+.card-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.row-count-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #f0f1ff;
+  color: var(--color-primary-dark);
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
 .refresh-btn {
-  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
   border: 1px solid #dfe3ed;
-  border-radius: 4px;
-  padding: 6px 12px;
-  font-size: 12px;
+  border-radius: 7px;
+  background: #fff;
   color: #59657b;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.refresh-btn:hover:not(:disabled) {
+  background: #f0f1ff;
+  color: var(--color-primary-dark);
+}
+
+.refresh-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.refresh-btn svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.clients-card {
+  border-radius: 10px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+}
+
+.clients-card .card-header {
+  padding: 18px 24px;
+}
+
+.clients-skeleton {
+  display: grid;
+  gap: 12px;
+  padding: 20px 24px;
+}
+
+.skeleton-row {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr 1.4fr 80px;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid #f3f4f8;
+}
+
+.skeleton-cell {
+  height: 14px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #f0f2f7 25%, #e6e9f2 50%, #f0f2f7 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.3s infinite linear;
+}
+
+@keyframes shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-cell { animation: none; }
+}
+
+.clients-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 48px 24px;
+  text-align: center;
+}
+
+.clients-empty-icon {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  margin-bottom: 4px;
+  border-radius: 10px;
+  background: #f4f5fa;
+  color: #8993a5;
+}
+
+.clients-empty-icon svg {
+  width: 22px;
+  height: 22px;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+
+.clients-empty-title {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.clients-empty-desc {
+  max-width: 360px;
+  margin: 0 0 8px;
+  color: #78839a;
+  font-size: 13px;
+}
+
+.empty-action-btn {
+  padding: 7px 14px;
+  border: 1px solid #dfe3ed;
+  border-radius: 6px;
+  background: #fff;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
 }
 
-.state-msg {
-  padding: 32px;
-  text-align: center;
-  color: #8993a5;
-  font-size: 13px;
+.empty-action-btn:hover {
+  background: #f8fafc;
+}
+
+.table-scroll {
+  width: 100%;
+  overflow-x: auto;
 }
 
 .clients-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 13px;
   text-align: left;
 }
 
-.clients-table th {
-  padding: 12px 24px;
+.clients-table thead th {
+  padding: 10px 18px;
   background: #fafbfe;
-  color: #8993a5;
-  font-weight: 650;
-  font-size: 11px;
-  text-transform: uppercase;
   border-bottom: 1px solid #e9ebf2;
+  color: #6b768c;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 
-.clients-table td {
-  padding: 14px 24px;
-  border-bottom: 1px solid #f0f2f7;
+.clients-table tbody td {
+  padding: 12px 18px;
+  border-bottom: 1px solid #f1f3f8;
   color: #303b50;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.clients-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.client-row td {
+  transition: background 120ms ease;
+}
+
+.client-row:hover td {
+  background: #f8f9fd;
+}
+
+.cell-name {
+  color: var(--color-ink);
+  font-weight: 600;
+}
+
+.cell-value {
+  display: inline-block;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+.code-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.code-chip {
+  display: inline-block;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: #f4f5f9;
+  color: #1e293b;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+}
+
+.inline-copy-btn {
+  opacity: 0;
+  padding: 2px 6px;
+  border: 1px solid #dfe3ed;
+  border-radius: 4px;
+  background: #fff;
+  color: #59657b;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 120ms ease, background 120ms ease;
+}
+
+.client-row:hover .inline-copy-btn,
+.inline-copy-btn:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .inline-copy-btn { opacity: 1; }
+}
+
+.inline-copy-btn:hover {
+  background: #f0f1ff;
+  color: var(--color-primary-dark);
+}
+
+.bool-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.bool-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.bool-pill--true { background: #ecfdf5; color: #059669; }
+.bool-pill--true .bool-dot { background: #10b981; }
+.bool-pill--false { background: #f4f5f9; color: #64748b; }
+.bool-pill--false .bool-dot { background: #94a3b8; }
+.bool-pill--warn { background: #fffbeb; color: #b45309; }
+.bool-pill--warn .bool-dot { background: #f59e0b; }
+
+.refresh-btn:focus-visible,
+.empty-action-btn:focus-visible,
+.inline-copy-btn:focus-visible,
+.link:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 .row-actions-heading {
@@ -1120,58 +1427,13 @@ onMounted(() => {
   color: #b91c1c;
 }
 
-.client-id-code {
-  font-family: monospace;
-  background: #f4f5f9;
-  padding: 3px 6px;
-  border-radius: 4px;
-  font-size: 11px;
-}
-
 .link {
   color: var(--color-primary);
   text-decoration: none;
 }
 
-.badge {
-  display: inline-block;
-  padding: 3px 8px;
-  border-radius: 12px;
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.badge-success {
-  background: #ecfdf5;
-  color: #059669;
-}
-
-.badge-warning {
-  background: #fffbeb;
-  color: #d97706;
-}
-
-.status-dot {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-}
-
-.dot-active::before {
-  content: '';
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #10b981;
-}
-
-.dot-inactive::before {
-  content: '';
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #9ca3af;
+.link:hover {
+  text-decoration: underline;
 }
 
 /* Modal */
