@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiRequest } from '@/shared/api/client'
 import ConfirmDeleteModal from './ConfirmDeleteModal.vue'
@@ -13,6 +13,23 @@ import type {
 
 const router = useRouter()
 const mobileNavigationOpen = ref(false)
+const mobileNavClose = ref<HTMLButtonElement | null>(null)
+
+// Lock page scroll behind the mobile navigation overlay and move focus into it.
+watch(mobileNavigationOpen, (open) => {
+  document.body.style.overflow = open ? 'hidden' : ''
+  if (open) requestAnimationFrame(() => mobileNavClose.value?.focus())
+})
+
+function handleGlobalKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && mobileNavigationOpen.value) mobileNavigationOpen.value = false
+}
+
+onMounted(() => document.addEventListener('keydown', handleGlobalKeydown))
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', handleGlobalKeydown)
+  document.body.style.overflow = ''
+})
 
 interface Stats {
   total_clients: number
@@ -397,11 +414,11 @@ onMounted(() => {
         id="admin-navigation"
         class="sidebar-content"
         :class="{ 'is-open': mobileNavigationOpen }"
-        @keydown.esc="mobileNavigationOpen = false"
       >
         <div class="mobile-navigation-header">
           <span>Navigation</span>
           <button
+            ref="mobileNavClose"
             class="mobile-nav-close"
             type="button"
             aria-label="Close navigation"
@@ -660,7 +677,9 @@ onMounted(() => {
 .sidebar {
   position: fixed;
   inset: 0 auto 0 0;
-  z-index: 1;
+  z-index: 40;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   width: 248px;
   flex-direction: column;
@@ -708,9 +727,9 @@ onMounted(() => {
 
 .sidebar-section-label {
   margin: 0 10px 10px;
-  color: #9aa3b4;
-  font-size: 9px;
-  font-weight: 750;
+  color: #8a93a6;
+  font-size: 10.5px;
+  font-weight: 700;
   letter-spacing: 1.15px;
 }
 
@@ -744,8 +763,9 @@ onMounted(() => {
   border-radius: 10px;
   background: #f0f2f7;
   color: #6b768c;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 650;
+  font-variant-numeric: tabular-nums;
 }
 
 .nav-link[aria-current='page'] .nav-count {
@@ -771,7 +791,7 @@ onMounted(() => {
   padding: 0 11px;
   border-radius: 6px;
   color: #59657b;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 550;
   text-decoration: none;
   transition:
@@ -849,6 +869,20 @@ onMounted(() => {
 .sign-out:hover {
   background: #f5f6fa;
   color: var(--color-ink);
+}
+
+.nav-link[aria-current='page']:hover {
+  background: #e8eaff;
+  color: var(--color-primary-dark);
+}
+
+.brand:focus-visible,
+.nav-link:focus-visible,
+.sign-out:focus-visible,
+.mobile-nav-toggle:focus-visible,
+.mobile-nav-close:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 .workspace {
@@ -1297,8 +1331,10 @@ h1 {
   }
 
   .sidebar {
-    position: relative;
-    z-index: 1;
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    overflow: visible;
     display: flex;
     width: 100%;
     min-height: auto;
@@ -1317,8 +1353,8 @@ h1 {
 
   .mobile-nav-toggle {
     display: flex;
-    width: 38px;
-    height: 38px;
+    width: 44px;
+    height: 44px;
     align-items: center;
     justify-content: center;
     margin-left: auto;
@@ -1341,10 +1377,12 @@ h1 {
   .sidebar-content {
     position: fixed;
     inset: 0;
-    z-index: 3;
+    z-index: 50;
     display: flex;
     flex-direction: column;
-    padding: 20px 20px 16px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: max(16px, env(safe-area-inset-top)) 20px max(16px, env(safe-area-inset-bottom));
     background: #fff;
     visibility: hidden;
     transform: translateX(100%);
@@ -1363,7 +1401,8 @@ h1 {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding-bottom: 18px;
+    flex: 0 0 auto;
+    padding-bottom: 14px;
     border-bottom: 1px solid #e9ebf2;
     color: var(--color-ink);
     font-size: 16px;
@@ -1372,8 +1411,8 @@ h1 {
 
   .mobile-nav-close {
     display: grid;
-    width: 38px;
-    height: 38px;
+    width: 44px;
+    height: 44px;
     place-items: center;
     border: 1px solid #e9ebf2;
     border-radius: 6px;
@@ -1404,8 +1443,14 @@ h1 {
     gap: 4px;
   }
 
-  .nav-link {
-    min-height: 38px;
+  .nav-link,
+  .sign-out {
+    min-height: 46px;
+    font-size: 15px;
+  }
+
+  .sidebar-section-label {
+    font-size: 11px;
   }
 
   .sidebar-bottom {
