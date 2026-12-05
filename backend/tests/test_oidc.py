@@ -178,3 +178,30 @@ class OIDCFlowTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['email'], 'alice@example.com')
+
+    def test_oauth_errors_use_protocol_codes_and_statuses(self):
+        token_url = reverse('oidc-token')
+        credentials = {
+            'client_id': str(self.client_app.client_id),
+            'client_secret': self.plain_secret,
+        }
+
+        bad_secret = self.client.post(token_url, {**credentials, 'client_secret': 'wrong', 'grant_type': 'authorization_code'})
+        self.assertEqual(bad_secret.status_code, 401)
+        self.assertEqual(bad_secret.json()['error'], 'invalid_client')
+
+        missing_code = self.client.post(token_url, {**credentials, 'grant_type': 'authorization_code'})
+        self.assertEqual(missing_code.status_code, 400)
+        self.assertEqual(missing_code.json()['error'], 'invalid_request')
+
+        bad_code = self.client.post(token_url, {**credentials, 'grant_type': 'authorization_code', 'code': 'nope'})
+        self.assertEqual(bad_code.status_code, 400)
+        self.assertEqual(bad_code.json()['error'], 'invalid_grant')
+
+        bad_grant = self.client.post(token_url, {**credentials, 'grant_type': 'password'})
+        self.assertEqual(bad_grant.status_code, 400)
+        self.assertEqual(bad_grant.json(), {'error': 'unsupported_grant_type'})
+
+        bad_token = self.client.get(reverse('oidc-userinfo'), HTTP_AUTHORIZATION='Bearer nope')
+        self.assertEqual(bad_token.status_code, 401)
+        self.assertEqual(bad_token.json()['error'], 'invalid_token')

@@ -2,7 +2,7 @@ import base64
 import binascii
 from urllib.parse import unquote_plus
 
-from services.exceptions import OAuthError
+from services.exceptions import InvalidClient, InvalidToken
 
 
 def client_credentials(request):
@@ -12,7 +12,7 @@ def client_credentials(request):
         try:
             credentials = base64.b64decode(auth_header[6:], validate=True).decode('utf-8').split(':', 1)
         except (binascii.Error, UnicodeDecodeError) as exc:
-            raise OAuthError('invalid_client', 'Malformed authorization header') from exc
+            raise InvalidClient('Malformed authorization header') from exc
         if len(credentials) == 2:
             # RFC 6749 §2.3.1: credentials are form-urlencoded before base64 encoding
             client_id, client_secret = (unquote_plus(value) for value in credentials)
@@ -25,5 +25,5 @@ def bearer_token(request):
     auth_header = request.headers.get('Authorization', '')
     token = auth_header[7:].strip() if auth_header.startswith('Bearer ') else ''
     if not token:
-        raise OAuthError('invalid_token', 'Missing access token')
+        raise InvalidToken('Missing access token')
     return token

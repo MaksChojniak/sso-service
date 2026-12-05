@@ -13,7 +13,10 @@ from django.db import transaction
 from models.clients import ClientApplication
 from models.tokens import AccessToken, AuthorizationCode, RefreshToken
 from .crypto import public_key_to_jwk, verify_client_secret
-from .exceptions import AuthorizationRedirectError, InvalidAuthorizationRequest, OAuthError
+from .exceptions import (
+    AuthorizationRedirectError, InvalidAuthorizationRequest, InvalidClient, InvalidGrant,
+    InvalidOAuthRequest, InvalidToken, UnsupportedGrantType,
+)
 
 ACCESS_TOKEN_LIFETIME = 3600
 
@@ -224,12 +227,12 @@ def issue_authorization_code(auth_request, user):
 
 def authenticate_client(client_id, client_secret):
     if not client_id:
-        raise OAuthError('invalid_client', 'Missing client_id')
+        raise InvalidClient('Missing client_id')
     client = get_active_client(client_id)
     if client is None:
-        raise OAuthError('invalid_client', 'Unknown client')
+        raise InvalidClient('Unknown client')
     if not client_secret or not verify_client_secret(client_secret, client.client_secret_hash):
-        raise OAuthError('invalid_client', 'Invalid client_secret')
+        raise InvalidClient('Invalid client_secret')
     return client
 
 
@@ -246,32 +249,32 @@ def exchange_token(client, params, issuer):
         )
     if grant_type == 'refresh_token':
         return _refresh_access_token(client, params.get('refresh_token'), issuer)
-    raise OAuthError('unsupported_grant_type')
+    raise UnsupportedGrantType()
 
 
 @transaction.atomic
 def _exchange_authorization_code(client, *, code, redirect_uri, code_verifier, issuer):
     if not code:
-        raise OAuthError('invalid_request', 'Missing code')
+        raise InvalidOAuthRequest('Missing code')
 
     try:
         auth_code = AuthorizationCode.objects.get(code=code, client=client)
     except AuthorizationCode.DoesNotExist as exc:
-        raise OAuthError('invalid_grant', 'Invalid authorization code') from exc
+        raise InvalidGrant('Invalid authorization code') from exc
 
     if auth_code.is_used:
-        raise OAuthError('invalid_grant', 'Authorization code already used')
+        raise InvalidGrant('Authorization code already used')
     if auth_code.is_expired:
-        raise OAuthError('invalid_grant', 'Authorization code expired')
+        raise InvalidGrant('Authorization code expired')
     if not redirect_uri or auth_code.redirect_uri != redirect_uri:
-        raise OAuthError('invalid_grant', 'Redirect URI mismatch')
+        raise InvalidGrant('Redirect URI mismatch')
     if not verify_pkce(code_verifier, auth_code.code_challenge, auth_code.code_challenge_method):
-        raise OAuthError('invalid_grant', 'PKCE verification failed')
+        raise InvalidGrant('PKCE verification failed')
 
     # Atomically mark code as used to prevent concurrent reuse
     updated = AuthorizationCode.objects.filter(pk=auth_code.pk, is_used=False).update(is_used=True)
     if not updated:
-        raise OAuthError('invalid_grant', 'Authorization code already used')
+        raise InvalidGrant('Authorization code already used')
 
     access_token = AccessToken.objects.create(client=client, user=auth_code.user, scope=auth_code.scope)
     refresh_token = RefreshToken.objects.create(
@@ -298,15 +301,15 @@ def _exchange_authorization_code(client, *, code, redirect_uri, code_verifier, i
 
 def _refresh_access_token(client, refresh_token, issuer):
     if not refresh_token:
-        raise OAuthError('invalid_request', 'Missing refresh_token')
+        raise InvalidOAuthRequest('Missing refresh_token')
 
     try:
         rt = RefreshToken.objects.select_related('user').get(token=refresh_token, client=client)
     except RefreshToken.DoesNotExist as exc:
-        raise OAuthError('invalid_grant', 'Invalid refresh token') from exc
+        raise InvalidGrant('Invalid refresh token') from exc
 
     if rt.revoked or rt.is_expired or not rt.user.is_active:
-        raise OAuthError('invalid_grant', 'Refresh token expired or revoked')
+        raise InvalidGrant('Refresh token expired or revoked')
 
     access_token = AccessToken.objects.create(client=client, user=rt.user, scope=rt.scope)
     return {
@@ -326,9 +329,9 @@ def userinfo_claims(token):
     try:
         access_token = AccessToken.objects.select_related('user').get(token=token)
     except AccessToken.DoesNotExist as exc:
-        raise OAuthError('invalid_token', 'Invalid access token') from exc
+        raise InvalidToken('Invalid access token') from exc
 
     if access_token.revoked or access_token.is_expired or not access_token.user.is_active:
-        raise OAuthError('invalid_token', 'Access token expired or revoked')
+        raise InvalidToken('Access token expired or revoked')
 
     return get_user_claims(access_token.user, scope=access_token.scope)

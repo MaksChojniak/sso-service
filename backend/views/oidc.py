@@ -4,14 +4,13 @@ from django.conf import settings
 from django.http import HttpResponseRedirect, JsonResponse
 
 from services import oidc as oidc_service
-from services.exceptions import AuthorizationRedirectError, InvalidAuthorizationRequest, OAuthError
+from services.exceptions import (
+    AuthorizationRedirectError, InvalidAuthorizationRequest, InvalidClient, InvalidGrant,
+    InvalidOAuthRequest, InvalidToken, UnsupportedGrantType,
+)
 from validators.oidc import bearer_token, client_credentials
 
 from .common import error
-
-# RFC 6749 §5.2 / RFC 6750 §3.1: failed client or token authentication is 401, everything else 400.
-UNAUTHORIZED_OAUTH_ERRORS = frozenset({'invalid_client', 'invalid_token'})
-
 
 def get_issuer(request) -> str:
     default_issuer = getattr(settings, 'OIDC_ISSUER', None)
@@ -20,11 +19,11 @@ def get_issuer(request) -> str:
     return request.build_absolute_uri('/')[:-1]
 
 
-def oauth_error(exc):
+def oauth_error(exc, status):
+    """OAuth error response body (RFC 6749 §5.2)."""
     body = {'error': exc.error}
     if exc.description:
         body['error_description'] = exc.description
-    status = 401 if exc.error in UNAUTHORIZED_OAUTH_ERRORS else 400
     return JsonResponse(body, status=status)
 
 
@@ -72,8 +71,10 @@ def token(request):
     try:
         client = oidc_service.authenticate_client(*client_credentials(request))
         tokens = oidc_service.exchange_token(client, request.POST, get_issuer(request))
-    except OAuthError as exc:
-        return oauth_error(exc)
+    except InvalidClient as exc:
+        return oauth_error(exc, 401)
+    except (InvalidOAuthRequest, InvalidGrant, UnsupportedGrantType) as exc:
+        return oauth_error(exc, 400)
     return JsonResponse(tokens)
 
 
@@ -81,6 +82,6 @@ def userinfo(request):
     """GET/POST /oidc/userinfo"""
     try:
         claims = oidc_service.userinfo_claims(bearer_token(request))
-    except OAuthError as exc:
-        return oauth_error(exc)
+    except InvalidToken as exc:
+        return oauth_error(exc, 401)
     return JsonResponse(claims)

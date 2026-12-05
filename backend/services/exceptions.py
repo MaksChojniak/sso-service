@@ -26,12 +26,43 @@ class InvalidCredentials(ServiceError):
 
 
 class OAuthError(ServiceError):
-    """An OAuth 2.0 / OIDC protocol error (RFC 6749 §5.2, RFC 6750 §3.1)."""
+    """Base class for OAuth 2.0 / OIDC protocol errors; `error` is the code sent to the client."""
 
-    def __init__(self, error, description=''):
-        super().__init__(description or error)
-        self.error = error
+    error = 'server_error'
+
+    def __init__(self, description=''):
+        super().__init__(description or self.error)
         self.description = description
+
+
+class InvalidClient(OAuthError):
+    """Client authentication failed (RFC 6749 §5.2)."""
+
+    error = 'invalid_client'
+
+
+class InvalidGrant(OAuthError):
+    """The authorization code or refresh token is invalid, expired or revoked (RFC 6749 §5.2)."""
+
+    error = 'invalid_grant'
+
+
+class InvalidOAuthRequest(OAuthError):
+    """A required token request parameter is missing (RFC 6749 §5.2)."""
+
+    error = 'invalid_request'
+
+
+class UnsupportedGrantType(OAuthError):
+    """The grant type is not supported by this server (RFC 6749 §5.2)."""
+
+    error = 'unsupported_grant_type'
+
+
+class InvalidToken(OAuthError):
+    """The access token is missing, invalid, expired or revoked (RFC 6750 §3.1)."""
+
+    error = 'invalid_token'
 
 
 class InvalidAuthorizationRequest(ServiceError):
