@@ -4,6 +4,7 @@ import { RouterLink, useRouter } from 'vue-router'
 import AuthField from '@/shared/ui/auth-field/AuthField.vue'
 import AuthSubmitButton from '@/shared/ui/auth-submit-button/AuthSubmitButton.vue'
 import { apiRequest } from '@/shared/api/client'
+import { safeNextPath } from '@/shared/lib/safe-next-path'
 
 const router = useRouter()
 const email = ref('')
@@ -28,9 +29,8 @@ async function handleSignIn() {
   }
 
   // Check if next redirect exists in URL query (e.g. from OIDC authorize flow)
-  const urlParams = new URLSearchParams(window.location.search)
-  const next = urlParams.get('next')
-  if (next && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\')) {
+  const next = safeNextPath(new URLSearchParams(window.location.search).get('next'))
+  if (next) {
     window.location.href = next
     return
   }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { apiRequest } from '@/shared/api/client'
+import { safeNextPath } from '@/shared/lib/safe-next-path'
 
 import CountryPicker from './CountryPicker.vue'
 
@@ -95,9 +96,8 @@ async function submitRegistration() {
     return
   }
 
-  const urlParams = new URLSearchParams(window.location.search)
-  const next = urlParams.get('next')
-  if (next && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\')) {
+  const next = safeNextPath(new URLSearchParams(window.location.search).get('next'))
+  if (next) {
     window.location.href = next
     return
   }
