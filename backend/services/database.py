@@ -31,6 +31,21 @@ BLOCKED_CREATION_FIELDS = frozenset({
     'client_secret_hash',
     'signing_key_pem',
     'signing_cert_pem',
+    'token',
+    'code',
+})
+
+# Issued credentials (authorization codes, access and refresh tokens) are bound to their user,
+# client and request when issued. Re-pointing one at another user would let an admin sign in
+# as that user at a relying party, so here they can only be revoked or have their expiry changed.
+CREDENTIAL_FIELDS = frozenset({
+    'token',
+    'code',
+})
+CREDENTIAL_EDITABLE_FIELDS = frozenset({
+    'is_used',
+    'revoked',
+    'expires_at',
 })
 
 
@@ -55,11 +70,17 @@ def get_visible_fields(model):
     ]
 
 
+def is_credential_model(model):
+    return any(field.name in CREDENTIAL_FIELDS for field in model._meta.fields)
+
+
 def get_editable_fields(model):
     protected_fields = EXCLUDED_FIELDS | MASKED_FIELDS | READ_ONLY_FIELDS
+    credential_model = is_credential_model(model)
     return [
         field for field in model._meta.fields
         if field.name not in protected_fields
+        and (not credential_model or field.name in CREDENTIAL_EDITABLE_FIELDS)
         and field.editable
         and not field.primary_key
         and not field.auto_created

@@ -4,7 +4,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
-from models.models import ClientApplication, UserConsent
+from models.models import AccessToken, AuthorizationCode, ClientApplication, UserConsent
 
 User = get_user_model()
 
@@ -175,6 +175,47 @@ class AdminDatabasePreviewTests(TestCase):
             content_type='application/json',
         )
         self.assertEqual(invalid_relation.status_code, 400)
+
+    def test_issued_credentials_cannot_be_rebound_or_created(self):
+        auth_code = AuthorizationCode.objects.create(
+            client=self.client_app,
+            user=self.admin,
+            redirect_uri='https://portal.example.com/callback',
+        )
+        self.client.force_login(self.admin)
+
+        for model_key in ('authorizationcode', 'accesstoken', 'refreshtoken'):
+            data = self.client.get(f'/api/v1/admin/database/models/{model_key}').json()
+            self.assertFalse(data['model']['create_allowed'])
+            field_keys = {field['key'] for field in data['form_fields']}
+            self.assertNotIn('user', field_keys)
+            self.assertNotIn('client', field_keys)
+
+        rebind = self.client.patch(
+            reverse('admin-database-model-row', args=['authorizationcode', auth_code.pk]),
+            data=json.dumps({'user': self.user.pk}),
+            content_type='application/json',
+        )
+        self.assertEqual(rebind.status_code, 400)
+        auth_code.refresh_from_db()
+        self.assertEqual(auth_code.user, self.admin)
+
+        create = self.client.post(
+            reverse('admin-database-model', args=['accesstoken']),
+            data=json.dumps({'client': self.client_app.pk, 'user': self.user.pk}),
+            content_type='application/json',
+        )
+        self.assertEqual(create.status_code, 400)
+        self.assertFalse(AccessToken.objects.exists())
+
+        revoke = self.client.patch(
+            reverse('admin-database-model-row', args=['authorizationcode', auth_code.pk]),
+            data=json.dumps({'is_used': True}),
+            content_type='application/json',
+        )
+        self.assertEqual(revoke.status_code, 200)
+        auth_code.refresh_from_db()
+        self.assertTrue(auth_code.is_used)
 
     def test_unknown_model_returns_404(self):
         self.client.force_login(self.admin)
