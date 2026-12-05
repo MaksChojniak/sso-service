@@ -159,3 +159,18 @@ class ClientApplicationApiTests(TestCase):
 			),
 		)
 		self.assertEqual(self.client.get(reverse('manage-clients')).status_code, 200)
+
+	def test_list_rejects_invalid_page_and_update_rejects_unknown_fields(self):
+		self.client.force_login(self.staff_user)
+		client = self.create_client_in_db()
+
+		self.assertEqual(self.client.get(reverse('manage-clients'), {'page': '0'}).status_code, 400)
+		self.assertEqual(self.client.get(reverse('manage-clients'), {'page': 'x'}).status_code, 400)
+
+		response = self.client.patch(
+			reverse('manage-client', args=[client.client_id]),
+			data=json.dumps({'client_secret_hash': 'x'}),
+			content_type='application/json',
+		)
+		self.assertEqual(response.status_code, 400)
+		self.assertIn('fields', response.json()['errors'])

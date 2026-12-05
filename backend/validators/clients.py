@@ -66,6 +66,13 @@ class ClientApplicationUpdateForm(forms.Form):
             raise forms.ValidationError('Name cannot be blank.')
         return name
 
+    def supplied_data(self):
+        """Cleaned values of only the fields present in the request (partial update)."""
+        return {
+            field: value for field, value in self.cleaned_data.items()
+            if field in self.data
+        }
+
     def clean(self):
         cleaned_data = super().clean()
         supplied_fields = set(self.data) & set(self.fields)

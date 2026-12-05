@@ -1,77 +1,49 @@
-from django.contrib.auth import get_user_model, login, logout
+from django.contrib.auth import login, logout
 from django.http import JsonResponse
 from django.views.decorators.csrf import ensure_csrf_cookie
 
-from validators.auth import AdminLoginForm, LoginForm, RegisterForm
-from .common import error, form_errors, request_data
+from serializers.users import user_json
+from services import auth as auth_service
+from services.exceptions import InvalidCredentials, OperationNotAllowed
+from validators.auth import LoginForm, RegisterForm
+from validators.common import InvalidRequest, parse_json, validate
 
-User = get_user_model()
-
-
-def user_json(user):
-    return {
-        'id': user.id,
-        'email': user.email,
-        'username': user.username,
-        'first_name': user.first_name,
-        'last_name': user.last_name,
-        'phone_number': getattr(user, 'phone_number', ''),
-        'country': getattr(user, 'country', ''),
-        'email_verified': getattr(user, 'email_verified', False),
-        'is_staff': user.is_staff,
-        'is_admin_user': getattr(user, 'is_admin_user', False),
-    }
+from .common import error
 
 
 def register_view(request):
     """POST /api/v1/auth/register"""
-    data, err = request_data(request)
-    if err:
-        return err
-
-    form = RegisterForm(data=data)
-    if not form.is_valid():
-        return form_errors(form)
-
-    cd = form.cleaned_data
-    user = User.objects.create_user(
-        email=cd['email'],
-        password=cd['password'],
-        first_name=cd.get('first_name', ''),
-        last_name=cd.get('last_name', ''),
-        phone_number=cd.get('phone_number', ''),
-        country=cd.get('country', ''),
-    )
+    try:
+        form = validate(RegisterForm, parse_json(request))
+        user = auth_service.register_user(**form.cleaned_data)
+    except InvalidRequest as exc:
+        return exc.response()
     login(request, user)
     return JsonResponse({'user': user_json(user)}, status=201)
 
 
 def login_view(request):
     """POST /api/v1/auth/login"""
-    data, err = request_data(request)
-    if err:
-        return err
-
-    form = LoginForm(data=data)
-    if not form.is_valid():
-        return form_errors(form)
-
-    user = form.cleaned_data['user']
+    try:
+        form = validate(LoginForm, parse_json(request))
+        user = auth_service.authenticate_user(**form.cleaned_data)
+    except InvalidRequest as exc:
+        return exc.response()
+    except InvalidCredentials as exc:
+        return error(exc.message, 400)
     login(request, user)
     return JsonResponse({'user': user_json(user), 'status': 'authenticated'})
 
 
 def admin_login_view(request):
     """POST /api/v1/admin/login"""
-    data, err = request_data(request)
-    if err:
-        return err
-
-    form = AdminLoginForm(data=data)
-    if not form.is_valid():
-        return form_errors(form)
-
-    user = form.cleaned_data['user']
+    try:
+        form = validate(LoginForm, parse_json(request))
+        user = auth_service.authenticate_admin(**form.cleaned_data)
+    except InvalidRequest as exc:
+        return exc.response()
+    except (InvalidCredentials, OperationNotAllowed) as exc:
+        return error(exc.message, 400)
     login(request, user)
     return JsonResponse({'user': user_json(user), 'status': 'authenticated'})
 
@@ -82,13 +54,9 @@ def logout_view(request):
     return JsonResponse({'status': 'logged_out'})
 
 
-
 @ensure_csrf_cookie
 def session_me_view(request):
     """GET /api/v1/auth/me"""
     if not request.user.is_authenticated:
-        return JsonResponse({'authenticated': False}, status=200)
-    return JsonResponse({
-        'authenticated': True,
-        'user': user_json(request.user),
-    })
+        return JsonResponse({'authenticated': False})
+    return JsonResponse({'authenticated': True, 'user': user_json(request.user)})

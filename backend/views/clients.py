@@ -1,113 +1,77 @@
-from django.core.paginator import Paginator
 from django.http import JsonResponse
-from django.utils import timezone
 
-from models.clients import ClientApplication
-from services.crypto import (
-    generate_client_secret, generate_rsa_keypair, generate_self_signed_cert,
-    hash_client_secret, private_key_to_pem,
-)
+from serializers.clients import client_json, page_json
+from services import clients as clients_service
+from services.exceptions import NotFound
 from validators.clients import ClientApplicationCreateForm, ClientApplicationUpdateForm
-from .common import client_json, error, form_errors, request_data, staff_authenticated
+from validators.common import InvalidRequest, PageQueryForm, parse_json, validate
+
+from .common import error, staff_authenticated
 
 
 @staff_authenticated
 def list_clients(request):
+    """GET /api/v1/admin/clients/"""
     try:
-        page_number = int(request.GET.get('page', '1'))
-    except ValueError:
-        return error('Page must be a positive integer.', 400)
-    if page_number < 1:
-        return error('Page must be a positive integer.', 400)
-    page = Paginator(ClientApplication.objects.all(), 25).get_page(page_number)
-    return JsonResponse({
-        'count': page.paginator.count,
-        'page': page.number,
-        'pages': page.paginator.num_pages,
-        'results': [client_json(client) for client in page.object_list],
-    })
+        query = validate(PageQueryForm, request.GET)
+        page = clients_service.list_clients(query.cleaned_data['page'])
+    except InvalidRequest as exc:
+        return exc.response()
+    return JsonResponse(page_json(page, client_json))
 
 
 @staff_authenticated
 def create_client(request):
-    data, error_response = request_data(request)
-    if error_response:
-        return error_response
-    form = ClientApplicationCreateForm(data=data)
-    unsupported_fields = set(data) - set(form.fields)
-    if unsupported_fields:
-        return JsonResponse({
-            'errors': {'fields': [f'Unsupported fields: {", ".join(sorted(unsupported_fields))}.']},
-        }, status=400)
-    if not form.is_valid():
-        return form_errors(form)
-
-    plain_secret = generate_client_secret()
-    private_key = generate_rsa_keypair()
-    client = ClientApplication.objects.create(
-        **form.cleaned_data,
-        client_secret_hash=hash_client_secret(plain_secret),
-        signing_key_pem=private_key_to_pem(private_key),
-        signing_cert_pem=generate_self_signed_cert(
-            private_key, form.cleaned_data['name'],
-        ),
-    )
-    data = client_json(client)
-    data['client_secret'] = plain_secret
-    return JsonResponse({'client': data}, status=201)
+    """POST /api/v1/admin/clients/"""
+    try:
+        form = validate(ClientApplicationCreateForm, parse_json(request), strict=True)
+        client, plain_secret = clients_service.create_client(**form.cleaned_data)
+    except InvalidRequest as exc:
+        return exc.response()
+    return JsonResponse({'client': {**client_json(client), 'client_secret': plain_secret}}, status=201)
 
 
 @staff_authenticated
 def get_client(request, client_id):
-    client = ClientApplication.objects.filter(client_id=client_id).first()
-    if client is None:
-        return error('Client application not found.', 404)
+    """GET /api/v1/admin/clients/<uuid>/"""
+    try:
+        client = clients_service.get_client(client_id)
+    except NotFound as exc:
+        return error(exc.message, 404)
     return JsonResponse({'client': client_json(client)})
 
 
 @staff_authenticated
 def update_client(request, client_id):
-    client = ClientApplication.objects.filter(client_id=client_id).first()
-    if client is None:
-        return error('Client application not found.', 404)
-    data, error_response = request_data(request)
-    if error_response:
-        return error_response
-    unsupported_fields = set(data) - set(ClientApplicationUpdateForm.base_fields)
-    if unsupported_fields:
-        return JsonResponse({
-            'errors': {'fields': [f'Unsupported fields: {", ".join(sorted(unsupported_fields))}.']},
-        }, status=400)
-    form = ClientApplicationUpdateForm(data=data)
-    if not form.is_valid():
-        return form_errors(form)
-    for field in set(data) & set(form.fields):
-        setattr(client, field, form.cleaned_data[field])
-    client.save()
+    """PATCH/PUT /api/v1/admin/clients/<uuid>/"""
+    try:
+        client = clients_service.get_client(client_id)
+        form = validate(ClientApplicationUpdateForm, parse_json(request), strict=True)
+        client = clients_service.update_client(client, form.supplied_data())
+    except NotFound as exc:
+        return error(exc.message, 404)
+    except InvalidRequest as exc:
+        return exc.response()
     return JsonResponse({'client': client_json(client)})
 
 
 @staff_authenticated
 def deactivate_client(request, client_id):
-    client = ClientApplication.objects.filter(client_id=client_id).first()
-    if client is None:
-        return error('Client application not found.', 404)
-    client.is_active = False
-    client.save(update_fields=['is_active', 'updated_at'])
+    """DELETE /api/v1/admin/clients/<uuid>/"""
+    try:
+        client = clients_service.deactivate_client(client_id)
+    except NotFound as exc:
+        return error(exc.message, 404)
     return JsonResponse({'status': 'deactivated', 'client_id': str(client.client_id)})
 
 
 @staff_authenticated
 def rotate_client_secret(request, client_id):
-    """Regenerate and return a new client_secret for the application."""
-    client = ClientApplication.objects.filter(client_id=client_id).first()
-    if client is None:
-        return error('Client application not found.', 404)
-
-    new_secret = generate_client_secret()
-    client.client_secret_hash = hash_client_secret(new_secret)
-    client.save(update_fields=['client_secret_hash', 'updated_at'])
-
+    """POST /api/v1/admin/clients/<uuid>/rotate-secret"""
+    try:
+        client, new_secret = clients_service.rotate_client_secret(client_id)
+    except NotFound as exc:
+        return error(exc.message, 404)
     return JsonResponse({
         'status': 'secret_rotated',
         'client_id': str(client.client_id),
@@ -117,16 +81,11 @@ def rotate_client_secret(request, client_id):
 
 @staff_authenticated
 def rotate_client_keys(request, client_id):
-    """Regenerate RSA signing keypair and self-signed certificate."""
-    client = ClientApplication.objects.filter(client_id=client_id).first()
-    if client is None:
-        return error('Client application not found.', 404)
-
-    new_key = generate_rsa_keypair()
-    client.signing_key_pem = private_key_to_pem(new_key)
-    client.signing_cert_pem = generate_self_signed_cert(new_key, client.name)
-    client.save(update_fields=['signing_key_pem', 'signing_cert_pem', 'updated_at'])
-
+    """POST /api/v1/admin/clients/<uuid>/rotate-keys"""
+    try:
+        client = clients_service.rotate_client_keys(client_id)
+    except NotFound as exc:
+        return error(exc.message, 404)
     return JsonResponse({
         'status': 'keys_rotated',
         'client_id': str(client.client_id),
@@ -136,27 +95,8 @@ def rotate_client_keys(request, client_id):
 
 @staff_authenticated
 def overview_stats(request):
-    """Provide dashboard metrics for Admin Overview panel."""
-    from django.contrib.auth import get_user_model
-    from models.tokens import AccessToken, AuthorizationCode
-    User = get_user_model()
-
-    now = timezone.now()
-    total_clients = ClientApplication.objects.count()
-    active_clients = ClientApplication.objects.filter(is_active=True).count()
-    total_users = User.objects.count()
-    active_tokens = AccessToken.objects.filter(revoked=False, expires_at__gt=now).count()
-
-    recent_clients = [
-        client_json(c) for c in ClientApplication.objects.order_by('-created_at')[:5]
-    ]
-
+    """GET /api/v1/admin/clients/stats/overview"""
     return JsonResponse({
-        'stats': {
-            'total_clients': total_clients,
-            'active_clients': active_clients,
-            'total_users': total_users,
-            'active_tokens': active_tokens,
-        },
-        'recent_clients': recent_clients,
+        'stats': clients_service.overview_stats(),
+        'recent_clients': [client_json(client) for client in clients_service.recent_clients()],
     })
