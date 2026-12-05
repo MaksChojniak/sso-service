@@ -47,6 +47,18 @@ class AuthViewsTests(TestCase):
         self.assertEqual(res.status_code, 400)
         self.assertIn('email', res.json()['errors'])
 
+    def test_register_enforces_password_validators(self):
+        url = reverse('auth-register')
+        for password in ('password', '12345678', 'mallory.example'):
+            with self.subTest(password=password):
+                res = self.post_json(url, {
+                    'email': 'mallory.example@example.com',
+                    'password': password,
+                })
+                self.assertEqual(res.status_code, 400)
+                self.assertIn('password', res.json()['errors'])
+        self.assertFalse(User.objects.filter(email='mallory.example@example.com').exists())
+
     def test_login_success_and_logout(self):
         User.objects.create_user(email='charlie@example.com', password='ValidPassword123!')
         login_url = reverse('auth-login')
