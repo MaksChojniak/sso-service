@@ -110,3 +110,71 @@ class OIDCFlowTests(TestCase):
         })
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response.url.startswith('/login'))
+
+    def test_authorize_via_post_uses_posted_scope(self):
+        self.client.force_login(self.user)
+        response = self.client.post(reverse('oidc-authorize'), {
+            'client_id': str(self.client_app.client_id),
+            'redirect_uri': 'https://app.example.com/callback',
+            'response_type': 'code',
+            'scope': 'openid email',
+        })
+        self.assertEqual(response.status_code, 302)
+        code = parse_qs(urlparse(response.url).query)['code'][0]
+        self.assertEqual(AuthorizationCode.objects.get(code=code).scope, 'openid email')
+
+    def test_unauthenticated_authorize_via_post_keeps_parameters_in_next(self):
+        response = self.client.post(reverse('oidc-authorize'), {
+            'client_id': str(self.client_app.client_id),
+            'redirect_uri': 'https://app.example.com/callback',
+            'response_type': 'code',
+        })
+        self.assertEqual(response.status_code, 302)
+        next_url = parse_qs(urlparse(response.url).query)['next'][0]
+        self.assertIn(f'client_id={self.client_app.client_id}', next_url)
+
+    def test_malformed_client_id_is_rejected_without_server_error(self):
+        authorize_res = self.client.get(reverse('oidc-authorize'), {
+            'client_id': 'not-a-uuid',
+            'redirect_uri': 'https://app.example.com/callback',
+            'response_type': 'code',
+        })
+        self.assertEqual(authorize_res.status_code, 400)
+
+        token_res = self.client.post(reverse('oidc-token'), {
+            'grant_type': 'authorization_code',
+            'client_id': 'not-a-uuid',
+            'client_secret': 'whatever',
+        })
+        self.assertEqual(token_res.status_code, 401)
+
+        jwks_res = self.client.get(reverse('oidc-jwks'), {'client_id': 'not-a-uuid'})
+        self.assertEqual(jwks_res.status_code, 200)
+        self.assertEqual(jwks_res.json()['keys'], [])
+
+    def test_token_accepts_form_urlencoded_basic_credentials(self):
+        self.client.force_login(self.user)
+        auth_code = AuthorizationCode.objects.create(
+            client=self.client_app,
+            user=self.user,
+            redirect_uri='https://app.example.com/callback',
+        )
+        credentials = f'{self.client_app.client_id}:{self.plain_secret}'.replace('-', '%2D')
+        basic = base64.b64encode(credentials.encode()).decode()
+        response = self.client.post(reverse('oidc-token'), {
+            'grant_type': 'authorization_code',
+            'code': auth_code.code,
+            'redirect_uri': 'https://app.example.com/callback',
+        }, HTTP_AUTHORIZATION=f'Basic {basic}')
+        self.assertEqual(response.status_code, 200)
+
+    def test_userinfo_accepts_post(self):
+        access_token = AccessToken.objects.create(
+            client=self.client_app, user=self.user, scope='openid email',
+        )
+        response = self.client.post(
+            reverse('oidc-userinfo'),
+            HTTP_AUTHORIZATION=f'Bearer {access_token.token}',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['email'], 'alice@example.com')

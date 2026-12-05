@@ -150,3 +150,12 @@ class ClientApplicationApiTests(TestCase):
 		self.assertGreaterEqual(stats['active_clients'], 1)
 		self.assertIn('recent_clients', res.json())
 
+	def test_admin_flag_without_staff_grants_panel_access(self):
+		self.client.force_login(
+			User.objects.create_user(
+				email='panel-admin@example.com',
+				password='password',
+				is_admin_user=True,
+			),
+		)
+		self.assertEqual(self.client.get(reverse('manage-clients')).status_code, 200)

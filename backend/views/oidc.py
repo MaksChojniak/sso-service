@@ -1,11 +1,10 @@
 import base64
-from urllib.parse import urlencode
+import binascii
+from urllib.parse import unquote_plus, urlencode
 
 from django.conf import settings
-from django.contrib.auth import authenticate, login
+from django.core.exceptions import ValidationError
 from django.http import HttpResponseRedirect, JsonResponse
-from django.urls import reverse
-from django.utils import timezone
 
 from models.clients import ClientApplication
 from models.tokens import AccessToken, AuthorizationCode, RefreshToken
@@ -19,6 +18,14 @@ def get_issuer(request) -> str:
     if default_issuer:
         return default_issuer
     return request.build_absolute_uri('/')[:-1]
+
+
+def _get_active_client(client_id):
+    """Return the active client for *client_id*, or None when it is unknown or malformed."""
+    try:
+        return ClientApplication.objects.get(client_id=client_id, is_active=True)
+    except (ClientApplication.DoesNotExist, ValidationError, ValueError):
+        return None
 
 
 def openid_configuration(request):
@@ -46,7 +53,8 @@ def jwks(request):
     keys = []
 
     if client_id:
-        clients = ClientApplication.objects.filter(client_id=client_id, is_active=True)
+        client = _get_active_client(client_id)
+        clients = [client] if client else []
     else:
         clients = ClientApplication.objects.filter(is_active=True)
 
@@ -59,21 +67,21 @@ def jwks(request):
 
 def authorize(request):
     """OIDC Authorization Endpoint: /oidc/authorize"""
-    client_id = request.GET.get('client_id') or request.POST.get('client_id')
-    redirect_uri = request.GET.get('redirect_uri') or request.POST.get('redirect_uri')
-    response_type = request.GET.get('response_type') or request.POST.get('response_type')
-    scope = request.GET.get('scope', 'openid') or request.POST.get('scope', 'openid')
-    state = request.GET.get('state', '') or request.POST.get('state', '')
-    nonce = request.GET.get('nonce', '') or request.POST.get('nonce', '')
-    code_challenge = request.GET.get('code_challenge', '') or request.POST.get('code_challenge', '')
-    code_challenge_method = request.GET.get('code_challenge_method', '') or request.POST.get('code_challenge_method', '')
+    params = request.POST if request.method == 'POST' else request.GET
+    client_id = params.get('client_id')
+    redirect_uri = params.get('redirect_uri')
+    response_type = params.get('response_type')
+    scope = params.get('scope') or 'openid'
+    state = params.get('state', '')
+    nonce = params.get('nonce', '')
+    code_challenge = params.get('code_challenge', '')
+    code_challenge_method = params.get('code_challenge_method', '')
 
     if not client_id or not redirect_uri:
         return error('Missing required parameters: client_id and redirect_uri', 400)
 
-    try:
-        client = ClientApplication.objects.get(client_id=client_id, is_active=True)
-    except (ClientApplication.DoesNotExist, ValueError):
+    client = _get_active_client(client_id)
+    if client is None:
         return error('Invalid client_id', 400)
 
     if redirect_uri not in client.redirect_uris:
@@ -86,13 +94,14 @@ def authorize(request):
     # Check user authentication
     if not request.user.is_authenticated:
         # Redirect to frontend login page with return url
+        # (POST parameters are carried over into a GET URL so they survive the login round-trip)
         login_url = getattr(settings, 'SSO_LOGIN_URL', '/login')
-        params = urlencode({
-            'next': request.get_full_path(),
+        login_params = urlencode({
+            'next': f"{request.path}?{params.urlencode()}",
             'client_id': client_id,
             'client_name': client.name,
         })
-        return HttpResponseRedirect(f"{login_url}?{params}")
+        return HttpResponseRedirect(f"{login_url}?{login_params}")
 
     # User is authenticated -> create authorization code
     auth_code = AuthorizationCode.objects.create(
@@ -123,18 +132,18 @@ def token(request):
     auth_header = request.headers.get('Authorization', '')
     if auth_header.startswith('Basic '):
         try:
-            credentials = base64.b64decode(auth_header[6:]).decode('utf-8').split(':', 1)
-            if len(credentials) == 2:
-                client_id, client_secret = credentials
-        except Exception:
+            credentials = base64.b64decode(auth_header[6:], validate=True).decode('utf-8').split(':', 1)
+        except (binascii.Error, UnicodeDecodeError):
             return JsonResponse({'error': 'invalid_client', 'error_description': 'Malformed authorization header'}, status=401)
+        if len(credentials) == 2:
+            # RFC 6749 §2.3.1: credentials are form-urlencoded before base64 encoding
+            client_id, client_secret = (unquote_plus(value) for value in credentials)
 
     if not client_id:
         return JsonResponse({'error': 'invalid_client', 'error_description': 'Missing client_id'}, status=401)
 
-    try:
-        client = ClientApplication.objects.get(client_id=client_id, is_active=True)
-    except (ClientApplication.DoesNotExist, ValueError):
+    client = _get_active_client(client_id)
+    if client is None:
         return JsonResponse({'error': 'invalid_client', 'error_description': 'Unknown client'}, status=401)
 
     if not client_secret or not verify_client_secret(client_secret, client.client_secret_hash):

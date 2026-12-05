@@ -37,3 +37,7 @@ class SSOUser(AbstractUser):
 
     def __str__(self):
         return self.email
+
+    @property
+    def has_admin_access(self):
+        return self.is_staff or self.is_admin_user

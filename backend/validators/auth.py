@@ -52,7 +52,7 @@ class AdminLoginForm(forms.Form):
             user = authenticate(username=email, password=password)
             if not user:
                 raise ValidationError('Invalid email or password.')
-            if not (user.is_staff or user.is_admin_user):
+            if not user.has_admin_access:
                 raise ValidationError('Admin privileges required.')
             if not user.is_active:
                 raise ValidationError('This user account is inactive.')

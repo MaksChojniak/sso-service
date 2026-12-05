@@ -17,6 +17,7 @@ def handle_oidc_discovery(request):
     return HttpResponseNotAllowed(['GET'])
 
 
+@csrf_exempt
 def handle_oidc_authorize(request):
     """GET/POST /oidc/authorize"""
     if request.method in ('GET', 'POST'):
@@ -32,11 +33,12 @@ def handle_oidc_token(request):
     return HttpResponseNotAllowed(['POST'])
 
 
+@csrf_exempt
 def handle_oidc_userinfo(request):
-    """GET /oidc/userinfo"""
-    if request.method == 'GET':
+    """GET/POST /oidc/userinfo"""
+    if request.method in ('GET', 'POST'):
         return userinfo(request)
-    return HttpResponseNotAllowed(['GET'])
+    return HttpResponseNotAllowed(['GET', 'POST'])
 
 
 def handle_oidc_jwks(request):
