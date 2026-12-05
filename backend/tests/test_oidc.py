@@ -205,3 +205,37 @@ class OIDCFlowTests(TestCase):
         bad_token = self.client.get(reverse('oidc-userinfo'), HTTP_AUTHORIZATION='Bearer nope')
         self.assertEqual(bad_token.status_code, 401)
         self.assertEqual(bad_token.json()['error'], 'invalid_token')
+
+    def test_userinfo_rejects_tokens_of_deactivated_client(self):
+        access_token = AccessToken.objects.create(
+            client=self.client_app, user=self.user, scope='openid email',
+        )
+        self.client_app.is_active = False
+        self.client_app.save(update_fields=['is_active'])
+
+        response = self.client.get(
+            reverse('oidc-userinfo'),
+            HTTP_AUTHORIZATION=f'Bearer {access_token.token}',
+        )
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()['error'], 'invalid_token')
+
+    def test_code_of_deactivated_user_cannot_be_exchanged(self):
+        auth_code = AuthorizationCode.objects.create(
+            client=self.client_app,
+            user=self.user,
+            redirect_uri='https://app.example.com/callback',
+        )
+        self.user.is_active = False
+        self.user.save(update_fields=['is_active'])
+
+        response = self.client.post(reverse('oidc-token'), {
+            'grant_type': 'authorization_code',
+            'client_id': str(self.client_app.client_id),
+            'client_secret': self.plain_secret,
+            'code': auth_code.code,
+            'redirect_uri': 'https://app.example.com/callback',
+        })
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['error'], 'invalid_grant')
+        self.assertFalse(AccessToken.objects.exists())

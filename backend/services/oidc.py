@@ -258,10 +258,12 @@ def _exchange_authorization_code(client, *, code, redirect_uri, code_verifier, i
         raise InvalidOAuthRequest('Missing code')
 
     try:
-        auth_code = AuthorizationCode.objects.get(code=code, client=client)
+        auth_code = AuthorizationCode.objects.select_related('user').get(code=code, client=client)
     except AuthorizationCode.DoesNotExist as exc:
         raise InvalidGrant('Invalid authorization code') from exc
 
+    if not auth_code.user.is_active:
+        raise InvalidGrant('User account is inactive')
     if auth_code.is_used:
         raise InvalidGrant('Authorization code already used')
     if auth_code.is_expired:
@@ -327,11 +329,13 @@ def _refresh_access_token(client, refresh_token, issuer):
 
 def userinfo_claims(token):
     try:
-        access_token = AccessToken.objects.select_related('user').get(token=token)
+        access_token = AccessToken.objects.select_related('user', 'client').get(token=token)
     except AccessToken.DoesNotExist as exc:
         raise InvalidToken('Invalid access token') from exc
 
     if access_token.revoked or access_token.is_expired or not access_token.user.is_active:
         raise InvalidToken('Access token expired or revoked')
+    if not access_token.client.is_active:
+        raise InvalidToken('Client application is inactive')
 
     return get_user_claims(access_token.user, scope=access_token.scope)
