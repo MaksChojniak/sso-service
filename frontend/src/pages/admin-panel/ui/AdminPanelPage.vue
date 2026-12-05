@@ -1,7 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiRequest } from '@/shared/api/client'
+import ConfirmDeleteModal from './ConfirmDeleteModal.vue'
+import DatabaseModelView from './DatabaseModelView.vue'
+import DatabaseRecordDrawer from './DatabaseRecordDrawer.vue'
+import type {
+  DatabaseColumn,
+  DatabaseFormField,
+  DatabaseModelSummary,
+} from './types'
 
 const router = useRouter()
 const mobileNavigationOpen = ref(false)
@@ -21,28 +29,6 @@ interface ClientApp {
   is_active: boolean
   has_signing_key: boolean
   created_at: string
-}
-
-interface DatabaseModelSummary {
-  key: string
-  label: string
-  count: number
-}
-
-interface DatabaseColumn {
-  key: string
-  label: string
-}
-
-interface DatabaseFormField {
-  key: string
-  label: string
-  type: string
-  required: boolean
-  max_length: number | null
-  initial: unknown
-  choices?: { value: string | number; label: string }[]
-  options?: { value: string; label: string }[]
 }
 
 const activeSection = ref<'overview' | 'database'>('overview')
@@ -71,27 +57,20 @@ const tableRows = ref<Record<string, unknown>[]>([])
 const tableTotalCount = ref(0)
 const isTableLoading = ref(false)
 const tableError = ref('')
-const tableSearch = ref('')
 const tablePkName = ref('id')
 const tableCreateAllowed = ref(false)
 const formFields = ref<DatabaseFormField[]>([])
 const formValues = ref<Record<string, Record<string, unknown>>>({})
 const rowEditorOpen = ref(false)
-const rowEditorMode = ref<'create' | 'edit'>('create')
+const rowEditorMode = ref<'view' | 'create' | 'edit'>('view')
+const activeRow = ref<Record<string, unknown> | null>(null)
 const editingRowKey = ref('')
 const rowEditorValues = ref<Record<string, unknown>>({})
 const rowEditorError = ref('')
 const rowEditorSaving = ref(false)
 const databaseActionError = ref('')
 const deletingRowKey = ref('')
-
-const filteredRows = computed(() => {
-  const query = tableSearch.value.trim().toLowerCase()
-  if (!query) return tableRows.value
-  return tableRows.value.filter((row) =>
-    Object.values(row).some((val) => String(val ?? '').toLowerCase().includes(query)),
-  )
-})
+const pendingDeleteRow = ref<Record<string, unknown> | null>(null)
 
 function handleAuthFailure(status: number) {
   if (status === 401 || status === 403) {
@@ -175,6 +154,7 @@ function formatFormValue(field: DatabaseFormField, value: unknown): unknown {
 
 function openCreateDatabaseRow() {
   rowEditorMode.value = 'create'
+  activeRow.value = null
   editingRowKey.value = ''
   rowEditorError.value = ''
   rowEditorValues.value = Object.fromEntries(
@@ -189,6 +169,15 @@ function openCreateDatabaseRow() {
   rowEditorOpen.value = true
 }
 
+function openViewDatabaseRow(row: Record<string, unknown>) {
+  const rowKey = String(row[tablePkName.value] ?? '')
+  activeRow.value = row
+  editingRowKey.value = rowKey
+  rowEditorError.value = ''
+  rowEditorMode.value = 'view'
+  rowEditorOpen.value = true
+}
+
 function openEditDatabaseRow(row: Record<string, unknown>) {
   const rowKey = String(row[tablePkName.value] ?? '')
   const values = formValues.value[rowKey]
@@ -196,6 +185,7 @@ function openEditDatabaseRow(row: Record<string, unknown>) {
     databaseActionError.value = 'Could not load editable values for this record.'
     return
   }
+  activeRow.value = row
   rowEditorMode.value = 'edit'
   editingRowKey.value = rowKey
   rowEditorError.value = ''
@@ -208,29 +198,25 @@ function openEditDatabaseRow(row: Record<string, unknown>) {
   rowEditorOpen.value = true
 }
 
+function switchToEditFromView() {
+  if (!activeRow.value) return
+  openEditDatabaseRow(activeRow.value)
+}
+
+function switchToViewFromEdit() {
+  if (!activeRow.value || rowEditorSaving.value) return
+  rowEditorError.value = ''
+  rowEditorMode.value = 'view'
+}
+
 function closeRowEditor() {
   if (rowEditorSaving.value) return
   rowEditorOpen.value = false
   rowEditorError.value = ''
 }
 
-function fieldInputValue(fieldKey: string): string {
-  return String(rowEditorValues.value[fieldKey] ?? '')
-}
-
-function updateRowEditorValue(fieldKey: string, event: Event) {
-  const target = event.target
-  if (
-    !(target instanceof HTMLInputElement)
-    && !(target instanceof HTMLTextAreaElement)
-    && !(target instanceof HTMLSelectElement)
-  ) {
-    return
-  }
-  rowEditorValues.value[fieldKey] =
-    target instanceof HTMLInputElement && target.type === 'checkbox'
-      ? target.checked
-      : target.value
+function updateRowEditorFieldValue(fieldKey: string, value: unknown) {
+  rowEditorValues.value[fieldKey] = value
 }
 
 async function saveDatabaseRow() {
@@ -281,11 +267,22 @@ async function saveDatabaseRow() {
   ])
 }
 
-async function deleteDatabaseRow(row: Record<string, unknown>) {
+function requestDeleteDatabaseRow(row: Record<string, unknown>) {
   const rowKey = String(row[tablePkName.value] ?? '')
-  if (!rowKey || !window.confirm(`Delete this ${selectedModelLabel.value} record? This cannot be undone.`)) {
-    return
-  }
+  if (!rowKey) return
+  pendingDeleteRow.value = row
+}
+
+function cancelDeleteDatabaseRow() {
+  if (deletingRowKey.value) return
+  pendingDeleteRow.value = null
+}
+
+async function confirmDeleteDatabaseRow() {
+  const row = pendingDeleteRow.value
+  if (!row) return
+  const rowKey = String(row[tablePkName.value] ?? '')
+  if (!rowKey) return
 
   databaseActionError.value = ''
   deletingRowKey.value = rowKey
@@ -295,9 +292,15 @@ async function deleteDatabaseRow(row: Record<string, unknown>) {
   )
   deletingRowKey.value = ''
   if (handleAuthFailure(status)) return
+  pendingDeleteRow.value = null
   if (error) {
     databaseActionError.value = error
     return
+  }
+
+  if (rowEditorOpen.value && editingRowKey.value === rowKey) {
+    rowEditorOpen.value = false
+    activeRow.value = null
   }
 
   await Promise.all([
@@ -314,16 +317,12 @@ function selectOverview() {
 function selectDatabaseModel(modelKey: string) {
   activeSection.value = 'database'
   selectedModelKey.value = modelKey
-  tableSearch.value = ''
   databaseActionError.value = ''
+  rowEditorOpen.value = false
+  activeRow.value = null
+  pendingDeleteRow.value = null
   mobileNavigationOpen.value = false
   void fetchDatabaseTable(modelKey)
-}
-
-function formatCellValue(value: unknown): string {
-  if (value === null || value === undefined || value === '') return '—'
-  if (typeof value === 'boolean') return value ? 'Yes' : 'No'
-  return String(value)
 }
 
 async function handleCreateClient() {
@@ -595,165 +594,56 @@ onMounted(() => {
       </section>
 
       <section v-else class="workspace-content" aria-label="Database table preview">
-        <div class="content-card">
-          <div class="card-header card-header--wrap">
-            <div class="table-title-group">
-              <h2>{{ selectedModelLabel || selectedModelKey }}</h2>
-              <span class="row-count-pill">{{ tableTotalCount }} rows</span>
-            </div>
-            <div class="table-toolbar">
-              <input
-                v-model="tableSearch"
-                class="table-search-input"
-                type="search"
-                placeholder="Filter loaded rows..."
-                aria-label="Filter table rows"
-              />
-              <button
-                v-if="tableCreateAllowed"
-                class="primary-btn"
-                type="button"
-                @click="openCreateDatabaseRow"
-              >
-                + Add record
-              </button>
-            </div>
-          </div>
+        <DatabaseModelView
+          :model-key="selectedModelKey"
+          :model-label="selectedModelLabel"
+          :pk-name="tablePkName"
+          :create-allowed="tableCreateAllowed"
+          :can-edit="formFields.length > 0"
+          :columns="tableColumns"
+          :rows="tableRows"
+          :total-count="tableTotalCount"
+          :loading="isTableLoading"
+          :table-error="tableError"
+          :action-error="databaseActionError"
+          :deleting-row-key="deletingRowKey"
+          :active-row-key="rowEditorOpen ? editingRowKey : ''"
+          @create="openCreateDatabaseRow"
+          @view="openViewDatabaseRow"
+          @edit="openEditDatabaseRow"
+          @delete="requestDeleteDatabaseRow"
+          @refresh="fetchDatabaseTable(selectedModelKey); fetchDatabaseModels()"
+        />
 
-          <div v-if="databaseActionError" class="error-banner database-error">
-            {{ databaseActionError }}
-          </div>
-          <div v-if="isTableLoading" class="state-msg">Loading table data...</div>
-          <div v-else-if="tableError" class="state-msg error-text">{{ tableError }}</div>
-          <div v-else-if="filteredRows.length === 0" class="state-msg">
-            No records found in {{ selectedModelLabel || selectedModelKey }}.
-          </div>
-          <div v-else class="table-scroll">
-            <table class="clients-table">
-              <thead>
-                <tr>
-                  <th v-for="col in tableColumns" :key="col.key">{{ col.label }}</th>
-                  <th class="row-actions-heading">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="(row, rowIdx) in filteredRows"
-                  :key="String(row[tablePkName] ?? rowIdx)"
-                >
-                  <td v-for="col in tableColumns" :key="col.key">
-                    <span
-                      v-if="typeof row[col.key] === 'boolean'"
-                      class="badge"
-                      :class="row[col.key] ? 'badge-success' : 'badge-warning'"
-                    >
-                      {{ row[col.key] ? 'True' : 'False' }}
-                    </span>
-                    <code v-else-if="col.key === 'id' || col.key === 'client_id' || col.key === 'code' || col.key === 'token'" class="client-id-code">
-                      {{ formatCellValue(row[col.key]) }}
-                    </code>
-                    <span v-else class="cell-value">{{ formatCellValue(row[col.key]) }}</span>
-                  </td>
-                  <td class="row-actions">
-                    <button
-                      class="row-action-btn"
-                      type="button"
-                      :disabled="formFields.length === 0"
-                      @click="openEditDatabaseRow(row)"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      class="row-action-btn row-action-btn--danger"
-                      type="button"
-                      :disabled="deletingRowKey === String(row[tablePkName])"
-                      @click="deleteDatabaseRow(row)"
-                    >
-                      {{ deletingRowKey === String(row[tablePkName]) ? 'Deleting…' : 'Delete' }}
-                    </button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <DatabaseRecordDrawer
+          :open="rowEditorOpen"
+          :mode="rowEditorMode"
+          :model-label="selectedModelLabel || selectedModelKey"
+          :pk-name="tablePkName"
+          :row-key="editingRowKey"
+          :row="activeRow"
+          :columns="tableColumns"
+          :form-fields="formFields"
+          :values="rowEditorValues"
+          :error="rowEditorError"
+          :saving="rowEditorSaving"
+          :can-edit="formFields.length > 0"
+          @close="closeRowEditor"
+          @switch-to-edit="switchToEditFromView"
+          @switch-to-view="switchToViewFromEdit"
+          @save="saveDatabaseRow"
+          @delete="activeRow && requestDeleteDatabaseRow(activeRow)"
+          @update:value="updateRowEditorFieldValue"
+        />
 
-        <div v-if="rowEditorOpen" class="modal-backdrop">
-          <div class="modal-card database-editor-modal">
-            <div class="modal-header">
-              <h3>{{ rowEditorMode === 'create' ? 'Add record' : 'Edit record' }} — {{ selectedModelLabel }}</h3>
-              <button
-                class="close-btn"
-                type="button"
-                aria-label="Close"
-                :disabled="rowEditorSaving"
-                @click="closeRowEditor"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form class="modal-form" @submit.prevent="saveDatabaseRow">
-              <div v-if="rowEditorError" class="error-banner">{{ rowEditorError }}</div>
-
-              <label v-for="field in formFields" :key="field.key" class="modal-field">
-                <span>{{ field.label }}</span>
-                <input
-                  v-if="field.type === 'boolean'"
-                  :checked="rowEditorValues[field.key] === true"
-                  type="checkbox"
-                  @change="updateRowEditorValue(field.key, $event)"
-                />
-                <select
-                  v-else-if="field.choices || field.options"
-                  :value="fieldInputValue(field.key)"
-                  :required="field.required"
-                  @change="updateRowEditorValue(field.key, $event)"
-                >
-                  <option v-if="!field.required" value="">—</option>
-                  <option
-                    v-for="option in field.choices || field.options"
-                    :key="String(option.value)"
-                    :value="String(option.value)"
-                  >
-                    {{ option.label }}
-                  </option>
-                </select>
-                <textarea
-                  v-else-if="field.type === 'text' || field.type === 'json'"
-                  :value="fieldInputValue(field.key)"
-                  :required="field.required"
-                  :maxlength="field.max_length || undefined"
-                  :rows="field.type === 'json' ? 5 : 3"
-                  @input="updateRowEditorValue(field.key, $event)"
-                ></textarea>
-                <input
-                  v-else
-                  :value="fieldInputValue(field.key)"
-                  :type="field.type"
-                  :required="field.required"
-                  :maxlength="field.max_length || undefined"
-                  :step="field.type === 'number' ? 'any' : undefined"
-                  @input="updateRowEditorValue(field.key, $event)"
-                />
-              </label>
-
-              <div class="modal-actions">
-                <button
-                  class="secondary-btn"
-                  type="button"
-                  :disabled="rowEditorSaving"
-                  @click="closeRowEditor"
-                >
-                  Cancel
-                </button>
-                <button class="primary-btn" type="submit" :disabled="rowEditorSaving">
-                  {{ rowEditorSaving ? 'Saving…' : 'Save record' }}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <ConfirmDeleteModal
+          :open="pendingDeleteRow !== null"
+          :model-label="selectedModelLabel || selectedModelKey"
+          :record-key="pendingDeleteRow ? String(pendingDeleteRow[tablePkName] ?? '') : ''"
+          :deleting="Boolean(deletingRowKey)"
+          @cancel="cancelDeleteDatabaseRow"
+          @confirm="confirmDeleteDatabaseRow"
+        />
       </section>
     </main>
   </div>
