@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiRequest } from '@/shared/api/client'
 import ConfirmDeleteModal from './ConfirmDeleteModal.vue'
@@ -22,7 +22,9 @@ watch(mobileNavigationOpen, (open) => {
 })
 
 function handleGlobalKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape' && mobileNavigationOpen.value) mobileNavigationOpen.value = false
+  if (event.key !== 'Escape') return
+  if (newClientModalOpen.value && !generatedSecret.value) closeNewClientModal()
+  else if (mobileNavigationOpen.value) mobileNavigationOpen.value = false
 }
 
 onMounted(() => document.addEventListener('keydown', handleGlobalKeydown))
@@ -78,6 +80,41 @@ const newClientServiceUrl = ref('')
 const newClientRedirectUri = ref('')
 const createError = ref('')
 const generatedSecret = ref('')
+const createdClientId = ref('')
+const isCreatingClient = ref(false)
+const secretCopied = ref(false)
+const clientNameInput = ref<HTMLInputElement | null>(null)
+
+const redirectUriCount = computed(
+  () => newClientRedirectUri.value.split('\n').filter(line => line.trim()).length,
+)
+
+watch(newClientModalOpen, (open) => {
+  if (open) requestAnimationFrame(() => clientNameInput.value?.focus())
+})
+
+function openNewClientModal() {
+  createError.value = ''
+  newClientModalOpen.value = true
+}
+
+function closeNewClientModal() {
+  if (isCreatingClient.value) return
+  newClientModalOpen.value = false
+  generatedSecret.value = ''
+  createdClientId.value = ''
+  createError.value = ''
+  secretCopied.value = false
+}
+
+async function copySecret() {
+  try {
+    await navigator.clipboard.writeText(generatedSecret.value)
+    secretCopied.value = true
+  } catch {
+    /* clipboard unavailable */
+  }
+}
 
 const databaseModels = ref<DatabaseModelSummary[]>([])
 const selectedModelKey = ref('')
@@ -356,8 +393,10 @@ function selectDatabaseModel(modelKey: string) {
 }
 
 async function handleCreateClient() {
+  if (isCreatingClient.value) return
   createError.value = ''
   generatedSecret.value = ''
+  isCreatingClient.value = true
 
   const redirectUris = newClientRedirectUri.value
     .split('\n')
@@ -372,6 +411,7 @@ async function handleCreateClient() {
       redirect_uris: redirectUris,
     }),
   })
+  isCreatingClient.value = false
   if (handleAuthFailure(status)) return
 
   if (error) {
@@ -381,6 +421,8 @@ async function handleCreateClient() {
 
   if (data?.client) {
     generatedSecret.value = data.client.client_secret || ''
+    createdClientId.value = data.client.client_id || ''
+    secretCopied.value = false
     newClientName.value = ''
     newClientServiceUrl.value = ''
     newClientRedirectUri.value = ''
@@ -511,7 +553,7 @@ onMounted(() => {
           v-if="activeSection === 'overview'"
           class="primary-btn"
           type="button"
-          @click="newClientModalOpen = true"
+          @click="openNewClientModal"
         >
           + Add Client Application
         </button>
@@ -575,7 +617,7 @@ onMounted(() => {
             </span>
             <p class="clients-empty-title">No client applications yet</p>
             <p class="clients-empty-desc">Register your first application to let it sign users in via SSO.</p>
-            <button class="empty-action-btn" type="button" @click="newClientModalOpen = true">
+            <button class="empty-action-btn" type="button" @click="openNewClientModal">
               + Add Client Application
             </button>
           </div>
@@ -635,45 +677,151 @@ onMounted(() => {
         </div>
 
         <!-- Add Client Modal -->
-        <div v-if="newClientModalOpen" class="modal-backdrop">
-          <div class="modal-card">
-            <div class="modal-header">
-              <h3>Register New Client Application</h3>
-              <button class="close-btn" type="button" @click="newClientModalOpen = false; generatedSecret = ''">✕</button>
-            </div>
+        <Teleport to="body">
+          <Transition name="client-modal">
+            <div
+              v-if="newClientModalOpen"
+              class="modal-backdrop"
+              @click.self="!generatedSecret && closeNewClientModal()"
+            >
+              <div
+                class="modal-card"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="new-client-title"
+                aria-describedby="new-client-desc"
+              >
+                <div class="modal-header">
+                  <span class="modal-icon" :class="{ 'modal-icon--success': generatedSecret }" aria-hidden="true">
+                    <svg v-if="!generatedSecret" viewBox="0 0 20 20" fill="none">
+                      <rect x="3" y="4" width="14" height="12" rx="2" />
+                      <path d="M3 8h14M10 10.5v3.5M8.25 12.25h3.5" />
+                    </svg>
+                    <svg v-else viewBox="0 0 20 20" fill="none">
+                      <path d="m5 10.5 3 3 7-7" />
+                    </svg>
+                  </span>
+                  <div class="modal-heading">
+                    <h3 id="new-client-title">
+                      {{ generatedSecret ? 'Client application created' : 'Register client application' }}
+                    </h3>
+                    <p id="new-client-desc">
+                      {{ generatedSecret
+                        ? 'Save the credentials below before closing this window.'
+                        : 'An RSA signing key and client secret will be generated automatically.' }}
+                    </p>
+                  </div>
+                  <button
+                    class="close-btn"
+                    type="button"
+                    aria-label="Close"
+                    :disabled="isCreatingClient"
+                    @click="closeNewClientModal"
+                  >
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                      <path d="m5 5 10 10M15 5 5 15" />
+                    </svg>
+                  </button>
+                </div>
 
-            <div v-if="generatedSecret" class="secret-alert">
-              <p class="font-bold">⚠️ Copy this Client Secret immediately:</p>
-              <code class="secret-box">{{ generatedSecret }}</code>
-              <p class="secret-hint">It will NEVER be shown again!</p>
-              <button class="primary-btn mt-4" type="button" @click="newClientModalOpen = false; generatedSecret = ''">Done</button>
-            </div>
+                <div v-if="generatedSecret" class="modal-body">
+                  <div v-if="createdClientId" class="credential">
+                    <span class="credential-label">Client ID</span>
+                    <code class="credential-value">{{ createdClientId }}</code>
+                  </div>
 
-            <form v-else class="modal-form" @submit.prevent="handleCreateClient">
-              <div v-if="createError" class="error-banner">{{ createError }}</div>
+                  <div class="credential">
+                    <span class="credential-label">Client secret</span>
+                    <div class="secret-row">
+                      <code class="credential-value credential-value--secret">{{ generatedSecret }}</code>
+                      <button class="copy-btn" type="button" @click="copySecret">
+                        <svg v-if="!secretCopied" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                          <rect x="7" y="7" width="10" height="10" rx="2" />
+                          <path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2" />
+                        </svg>
+                        <svg v-else viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                          <path d="m5 10.5 3 3 7-7" />
+                        </svg>
+                        {{ secretCopied ? 'Copied' : 'Copy' }}
+                      </button>
+                    </div>
+                  </div>
 
-              <label class="modal-field">
-                <span>Application Name</span>
-                <input v-model="newClientName" placeholder="e.g. My Dashboard" required />
-              </label>
+                  <div class="secret-warning" role="note">
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                      <path d="M10 7.5v3.5m0 2.5h.01" />
+                      <path d="M8.6 3.4 2.3 14.5A1.6 1.6 0 0 0 3.7 17h12.6a1.6 1.6 0 0 0 1.4-2.5L11.4 3.4a1.6 1.6 0 0 0-2.8 0Z" />
+                    </svg>
+                    <p>This secret is shown only once. Store it in a secure place — it cannot be recovered later.</p>
+                  </div>
 
-              <label class="modal-field">
-                <span>Service URL</span>
-                <input v-model="newClientServiceUrl" type="url" placeholder="https://app.example.com" required />
-              </label>
+                  <div class="modal-actions">
+                    <button class="primary-btn" type="button" @click="closeNewClientModal">
+                      {{ secretCopied ? 'Done' : 'I have saved the secret' }}
+                    </button>
+                  </div>
+                </div>
 
-              <label class="modal-field">
-                <span>Redirect URIs (one per line)</span>
-                <textarea v-model="newClientRedirectUri" rows="3" placeholder="https://app.example.com/oidc/callback" required></textarea>
-              </label>
+                <form v-else class="modal-body modal-form" novalidate @submit.prevent="handleCreateClient">
+                  <div v-if="createError" class="error-banner" role="alert">{{ createError }}</div>
 
-              <div class="modal-actions">
-                <button class="secondary-btn" type="button" @click="newClientModalOpen = false">Cancel</button>
-                <button class="primary-btn" type="submit">Create & Generate Keys</button>
+                  <label class="modal-field">
+                    <span class="field-label">Application name</span>
+                    <input
+                      ref="clientNameInput"
+                      v-model="newClientName"
+                      placeholder="e.g. My Dashboard"
+                      autocomplete="off"
+                      required
+                    />
+                  </label>
+
+                  <label class="modal-field">
+                    <span class="field-label">Service URL</span>
+                    <input
+                      v-model="newClientServiceUrl"
+                      type="url"
+                      inputmode="url"
+                      placeholder="https://app.example.com"
+                      autocomplete="off"
+                      required
+                    />
+                    <span class="field-hint">Where users land after signing in.</span>
+                  </label>
+
+                  <label class="modal-field">
+                    <span class="field-label">
+                      Redirect URIs
+                      <span v-if="redirectUriCount" class="field-count">{{ redirectUriCount }}</span>
+                    </span>
+                    <textarea
+                      v-model="newClientRedirectUri"
+                      rows="3"
+                      spellcheck="false"
+                      placeholder="https://app.example.com/oidc/callback"
+                      required
+                    ></textarea>
+                    <span class="field-hint">One URI per line. Must exactly match the callback used by the app.</span>
+                  </label>
+
+                  <div class="modal-actions">
+                    <button class="secondary-btn" type="button" :disabled="isCreatingClient" @click="closeNewClientModal">
+                      Cancel
+                    </button>
+                    <button
+                      class="primary-btn"
+                      type="submit"
+                      :disabled="isCreatingClient || !newClientName.trim() || !newClientServiceUrl.trim() || !redirectUriCount"
+                    >
+                      <span v-if="isCreatingClient" class="btn-spinner" aria-hidden="true"></span>
+                      {{ isCreatingClient ? 'Creating…' : 'Create & generate keys' }}
+                    </button>
+                  </div>
+                </form>
               </div>
-            </form>
-          </div>
-        </div>
+            </div>
+          </Transition>
+        </Teleport>
       </section>
 
       <section v-else class="workspace-content" aria-label="Database table preview">
@@ -1441,126 +1589,391 @@ onMounted(() => {
   position: fixed;
   inset: 0;
   z-index: 100;
-  background: rgba(0, 0, 0, 0.4);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 16px;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(2px);
 }
 
 .modal-card {
   width: 100%;
-  max-width: 480px;
-  background: #fff;
-  border-radius: 8px;
-  padding: 24px;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
-}
-
-.database-editor-modal {
-  max-width: 640px;
-  max-height: 90vh;
+  max-width: 520px;
+  max-height: calc(100vh - 32px);
   overflow-y: auto;
+  border: 1px solid #e9ebf2;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.25);
+  color: var(--color-ink);
 }
 
 .modal-header {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 20px;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 22px 24px 18px;
+  border-bottom: 1px solid #eef0f5;
 }
 
-.modal-header h3 {
+.modal-icon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 10px;
+  background: #f0f1ff;
+  color: var(--color-primary-dark);
+}
+
+.modal-icon--success {
+  background: #ecfdf5;
+  color: #059669;
+}
+
+.modal-icon svg {
+  width: 20px;
+  height: 20px;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.modal-heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.modal-heading h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.modal-heading p {
   margin: 0;
-  font-size: 17px;
+  color: #6b768c;
+  font-size: 13px;
+  line-height: 1.45;
 }
 
 .close-btn {
-  background: none;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  place-items: center;
+  margin: -6px -8px 0 0;
   border: 0;
-  font-size: 16px;
-  cursor: pointer;
+  border-radius: 7px;
+  background: transparent;
   color: #8993a5;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease;
 }
 
-.modal-form {
+.close-btn:hover:not(:disabled) {
+  background: #f4f5fa;
+  color: var(--color-ink);
+}
+
+.close-btn svg {
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.modal-body {
   display: grid;
-  gap: 16px;
+  gap: 18px;
+  padding: 20px 24px 22px;
 }
 
 .modal-field {
   display: grid;
   gap: 6px;
-  font-size: 12px;
-  font-weight: 600;
+}
+
+.field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   color: #36425a;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.field-count {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #f0f1ff;
+  color: var(--color-primary-dark);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.field-hint {
+  color: #78839a;
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .modal-field input,
-.modal-field textarea,
-.modal-field select {
+.modal-field textarea {
   width: 100%;
-  padding: 8px 12px;
+  min-height: 40px;
+  padding: 9px 12px;
   border: 1px solid #dfe3ed;
-  border-radius: 6px;
-  font-size: 13px;
-  outline: none;
-}
-
-.modal-field input[type='checkbox'] {
-  width: 18px;
-  height: 18px;
-  margin: 2px 0 0;
-  accent-color: var(--color-primary);
+  border-radius: 7px;
+  background: #f9fafc;
+  color: var(--color-ink);
+  font: inherit;
+  font-size: 14px;
+  transition: border-color 150ms ease, background 150ms ease, box-shadow 150ms ease;
 }
 
 .modal-field textarea {
+  min-height: 88px;
   resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.modal-field input::placeholder,
+.modal-field textarea::placeholder {
+  color: #a3acc0;
+}
+
+.modal-field input:focus,
+.modal-field textarea:focus {
+  outline: none;
+  border-color: var(--color-primary);
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(90, 98, 232, 0.12);
 }
 
 .modal-actions {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
-  margin-top: 8px;
+  margin: 4px -24px -22px;
+  padding: 16px 24px;
+  border-top: 1px solid #eef0f5;
+  background: #fafbfe;
 }
 
-.secret-alert {
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  border-radius: 6px;
-  padding: 16px;
-  display: grid;
+.modal-actions .primary-btn,
+.modal-actions .secondary-btn {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
   gap: 8px;
 }
 
-.secret-box {
-  background: #fff;
-  padding: 8px 12px;
-  border: 1px solid #fcd34d;
-  border-radius: 4px;
-  word-break: break-all;
-  font-size: 12px;
-  color: #b45309;
+.modal-actions .primary-btn:disabled,
+.modal-actions .secondary-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
-.secret-hint {
-  font-size: 11px;
-  color: #92400e;
-  margin: 0;
+.btn-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: spin 700ms linear infinite;
 }
 
-.mt-4 {
-  margin-top: 12px;
+@keyframes spin {
+  to { transform: rotate(360deg); }
 }
 
 .error-banner {
-  padding: 8px 12px;
+  padding: 10px 14px;
+  border: 1px solid #fecaca;
+  border-radius: 7px;
   background: #fef2f2;
-  border: 1px solid #fee2e2;
   color: #b91c1c;
+  font-size: 13px;
+}
+
+.credential {
+  display: grid;
+  gap: 6px;
+}
+
+.credential-label {
+  color: #6b768c;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.credential-value {
+  display: block;
+  padding: 10px 12px;
+  border: 1px solid #e5e8f0;
+  border-radius: 7px;
+  background: #f8fafc;
+  color: #1e293b;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  word-break: break-all;
+}
+
+.secret-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.credential-value--secret {
+  flex: 1;
+  min-width: 0;
+}
+
+.copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px;
+  border: 1px solid #dfe3ed;
+  border-radius: 7px;
+  background: #fff;
+  color: #59657b;
   font-size: 12px;
-  border-radius: 4px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.copy-btn:hover {
+  background: #f0f1ff;
+  color: var(--color-primary-dark);
+}
+
+.copy-btn svg {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.secret-warning {
+  display: flex;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid #fde68a;
+  border-radius: 8px;
+  background: #fffbeb;
+  color: #92400e;
+}
+
+.secret-warning svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  margin-top: 1px;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.secret-warning p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.close-btn:focus-visible,
+.copy-btn:focus-visible,
+.modal-actions button:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.client-modal-enter-active,
+.client-modal-leave-active {
+  transition: opacity 180ms ease;
+}
+
+.client-modal-enter-active .modal-card,
+.client-modal-leave-active .modal-card {
+  transition: transform 200ms ease, opacity 180ms ease;
+}
+
+.client-modal-enter-from,
+.client-modal-leave-to {
+  opacity: 0;
+}
+
+.client-modal-enter-from .modal-card,
+.client-modal-leave-to .modal-card {
+  transform: translateY(8px) scale(0.98);
+  opacity: 0;
+}
+
+@media (max-width: 560px) {
+  .modal-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .modal-card {
+    max-width: none;
+    max-height: 92vh;
+    border-radius: 14px 14px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .modal-actions {
+    flex-direction: column-reverse;
+  }
+
+  .modal-actions button {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .secret-row {
+    flex-direction: column;
+  }
+
+  .copy-btn {
+    min-height: 44px;
+    justify-content: center;
+  }
+
+  .client-modal-enter-from .modal-card,
+  .client-modal-leave-to .modal-card {
+    transform: translateY(24px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .client-modal-enter-active,
+  .client-modal-leave-active,
+  .client-modal-enter-active .modal-card,
+  .client-modal-leave-active .modal-card {
+    transition: none;
+  }
+
+  .btn-spinner {
+    animation-duration: 2s;
+  }
 }
 
 .breadcrumb {
