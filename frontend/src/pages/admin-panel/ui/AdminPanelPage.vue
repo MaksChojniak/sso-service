@@ -431,9 +431,17 @@ async function handleCreateClient() {
   }
 }
 
+const isSigningOut = ref(false)
+
 async function handleSignOut() {
-  await apiRequest('/api/v1/auth/logout', { method: 'POST' })
-  void router.push('/admin/login')
+  if (isSigningOut.value) return
+  isSigningOut.value = true
+  try {
+    await apiRequest('/api/v1/auth/logout', { method: 'POST' })
+    await router.push('/admin/login')
+  } finally {
+    isSigningOut.value = false
+  }
 }
 
 onMounted(() => {
@@ -532,11 +540,18 @@ onMounted(() => {
         </nav>
 
         <div class="sidebar-bottom">
-          <button class="sign-out" type="button" @click="handleSignOut">
+          <button
+            class="sign-out"
+            type="button"
+            :disabled="isSigningOut"
+            :aria-busy="isSigningOut || undefined"
+            @click="handleSignOut"
+          >
             <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-              <path d="M8 4H4v12h4M11 6l4 4-4 4m4-4H7" />
+              <path d="M8 4H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" />
+              <path d="M12 6.5 15.5 10 12 13.5M15.5 10H8" />
             </svg>
-            <span>Sign out</span>
+            <span>{{ isSigningOut ? 'Signing out…' : 'Sign out' }}</span>
           </button>
         </div>
       </div>
@@ -1076,13 +1091,49 @@ onMounted(() => {
 }
 
 .sign-out {
-  min-height: 38px;
+  width: 100%;
+  min-height: 40px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
 }
 
-.nav-link:hover,
-.sign-out:hover {
+.nav-link:hover {
   background: #f5f6fa;
   color: var(--color-ink);
+}
+
+.sign-out:hover:not(:disabled) {
+  background: #fdf0f0;
+  color: #b42318;
+}
+
+.sign-out:active:not(:disabled) {
+  background: #fbe3e3;
+}
+
+.sign-out:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.sign-out svg {
+  transition: transform 150ms ease;
+}
+
+.sign-out:hover:not(:disabled) svg {
+  transform: translateX(2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sign-out svg {
+    transition: none;
+  }
+
+  .sign-out:hover:not(:disabled) svg {
+    transform: none;
+  }
 }
 
 .nav-link[aria-current='page']:hover {
