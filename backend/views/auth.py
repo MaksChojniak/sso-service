@@ -1,7 +1,6 @@
 from django.contrib.auth import get_user_model, login, logout
 from django.http import JsonResponse
 from django.views.decorators.csrf import ensure_csrf_cookie
-from django.views.decorators.http import require_GET, require_POST
 
 from validators.auth import AdminLoginForm, LoginForm, RegisterForm
 from .common import error, form_errors, request_data
@@ -24,7 +23,6 @@ def user_json(user):
     }
 
 
-@require_POST
 def register_view(request):
     """POST /api/v1/auth/register"""
     data, err = request_data(request)
@@ -48,7 +46,6 @@ def register_view(request):
     return JsonResponse({'user': user_json(user)}, status=201)
 
 
-@require_POST
 def login_view(request):
     """POST /api/v1/auth/login"""
     data, err = request_data(request)
@@ -64,7 +61,6 @@ def login_view(request):
     return JsonResponse({'user': user_json(user), 'status': 'authenticated'})
 
 
-@require_POST
 def admin_login_view(request):
     """POST /api/v1/admin/login"""
     data, err = request_data(request)
@@ -80,7 +76,6 @@ def admin_login_view(request):
     return JsonResponse({'user': user_json(user), 'status': 'authenticated'})
 
 
-@require_POST
 def logout_view(request):
     """POST /api/v1/auth/logout"""
     logout(request)
@@ -89,7 +84,6 @@ def logout_view(request):
 
 
 @ensure_csrf_cookie
-@require_GET
 def session_me_view(request):
     """GET /api/v1/auth/me"""
     if not request.user.is_authenticated:

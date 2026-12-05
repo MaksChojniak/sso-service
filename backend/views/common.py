@@ -1,4 +1,5 @@
 import json
+from functools import wraps
 
 from django.http import JsonResponse
 
@@ -7,12 +8,16 @@ def error(message, status):
     return JsonResponse({'error': message}, status=status)
 
 
-def staff_access_error(request):
-    if not request.user.is_authenticated:
-        return error('Authentication is required.', 401)
-    if not request.user.is_staff:
-        return error('Staff access is required.', 403)
-    return None
+def staff_authenticated(view):
+    """Allow only authenticated staff users; respond with JSON 401/403 otherwise."""
+    @wraps(view)
+    def wrapper(request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return error('Authentication is required.', 401)
+        if not request.user.is_staff:
+            return error('Staff access is required.', 403)
+        return view(request, *args, **kwargs)
+    return wrapper
 
 
 def request_data(request):

@@ -8,7 +8,7 @@ from django.forms import modelform_factory
 from django.http import JsonResponse
 from django.utils.text import capfirst
 
-from .common import error, form_errors, request_data, staff_access_error
+from .common import error, form_errors, request_data, staff_authenticated
 
 EXCLUDED_FIELDS = frozenset({
     'password',
@@ -184,12 +184,9 @@ def _unsupported_fields(data, form_class):
 # Concrete view functions (called from handlers/database.py)
 # ---------------------------------------------------------------------------
 
+@staff_authenticated
 def list_database_models(request):
     """GET /api/v1/admin/database/models"""
-    err = staff_access_error(request)
-    if err:
-        return err
-
     models_data = [
         {
             'key': key,
@@ -201,12 +198,9 @@ def list_database_models(request):
     return JsonResponse({'models': models_data})
 
 
+@staff_authenticated
 def get_database_model_rows(request, model_key):
     """GET /api/v1/admin/database/models/<model_key>"""
-    err = staff_access_error(request)
-    if err:
-        return err
-
     model = _get_core_models().get(model_key)
     if not model:
         return error('Model not found.', 404)
@@ -262,11 +256,9 @@ def get_database_model_rows(request, model_key):
     })
 
 
+@staff_authenticated
 def create_model_row(request, model_key):
     """POST – create a new row for *model_key*."""
-    err = staff_access_error(request)
-    if err:
-        return err
     model = _get_core_models().get(model_key)
     if not model:
         return error('Model not found.', 404)
@@ -293,11 +285,9 @@ def create_model_row(request, model_key):
     return JsonResponse({'created': _serialize_instance(instance, fields)}, status=201)
 
 
+@staff_authenticated
 def update_model_row(request, model_key, pk):
     """PATCH/PUT – update an existing row identified by *pk*."""
-    err = staff_access_error(request)
-    if err:
-        return err
     model = _get_core_models().get(model_key)
     if not model:
         return error('Model not found.', 404)
@@ -330,11 +320,9 @@ def update_model_row(request, model_key, pk):
     return JsonResponse({'updated': _serialize_instance(instance, fields)})
 
 
+@staff_authenticated
 def delete_model_row(request, model_key, pk):
     """DELETE – delete a row identified by *pk*."""
-    err = staff_access_error(request)
-    if err:
-        return err
     model = _get_core_models().get(model_key)
     if not model:
         return error('Model not found.', 404)

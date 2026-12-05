@@ -1,8 +1,6 @@
 from django.core.paginator import Paginator
 from django.http import JsonResponse
 from django.utils import timezone
-from django.views.decorators.csrf import csrf_protect
-from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from models.clients import ClientApplication
 from services.crypto import (
@@ -10,16 +8,11 @@ from services.crypto import (
     hash_client_secret, private_key_to_pem,
 )
 from validators.clients import ClientApplicationCreateForm, ClientApplicationUpdateForm
-from .common import client_json, error, form_errors, request_data, staff_access_error
+from .common import client_json, error, form_errors, request_data, staff_authenticated
 
 
-
-@require_http_methods(['GET'])
+@staff_authenticated
 def list_clients(request):
-    access_error = staff_access_error(request)
-    if access_error:
-        return access_error
-
     try:
         page_number = int(request.GET.get('page', '1'))
     except ValueError:
@@ -35,13 +28,8 @@ def list_clients(request):
     })
 
 
-@csrf_protect
-@require_POST
+@staff_authenticated
 def create_client(request):
-    access_error = staff_access_error(request)
-    if access_error:
-        return access_error
-
     data, error_response = request_data(request)
     if error_response:
         return error_response
@@ -69,25 +57,16 @@ def create_client(request):
     return JsonResponse({'client': data}, status=201)
 
 
-@require_http_methods(['GET'])
+@staff_authenticated
 def get_client(request, client_id):
-    access_error = staff_access_error(request)
-    if access_error:
-        return access_error
-
     client = ClientApplication.objects.filter(client_id=client_id).first()
     if client is None:
         return error('Client application not found.', 404)
     return JsonResponse({'client': client_json(client)})
 
 
-@csrf_protect
-@require_http_methods(['PATCH', 'PUT'])
+@staff_authenticated
 def update_client(request, client_id):
-    access_error = staff_access_error(request)
-    if access_error:
-        return access_error
-
     client = ClientApplication.objects.filter(client_id=client_id).first()
     if client is None:
         return error('Client application not found.', 404)
@@ -108,13 +87,8 @@ def update_client(request, client_id):
     return JsonResponse({'client': client_json(client)})
 
 
-@csrf_protect
-@require_http_methods(['DELETE'])
+@staff_authenticated
 def deactivate_client(request, client_id):
-    access_error = staff_access_error(request)
-    if access_error:
-        return access_error
-
     client = ClientApplication.objects.filter(client_id=client_id).first()
     if client is None:
         return error('Client application not found.', 404)
@@ -123,14 +97,9 @@ def deactivate_client(request, client_id):
     return JsonResponse({'status': 'deactivated', 'client_id': str(client.client_id)})
 
 
-@csrf_protect
-@require_POST
+@staff_authenticated
 def rotate_client_secret(request, client_id):
     """Regenerate and return a new client_secret for the application."""
-    access_error = staff_access_error(request)
-    if access_error:
-        return access_error
-
     client = ClientApplication.objects.filter(client_id=client_id).first()
     if client is None:
         return error('Client application not found.', 404)
@@ -146,14 +115,9 @@ def rotate_client_secret(request, client_id):
     })
 
 
-@csrf_protect
-@require_POST
+@staff_authenticated
 def rotate_client_keys(request, client_id):
     """Regenerate RSA signing keypair and self-signed certificate."""
-    access_error = staff_access_error(request)
-    if access_error:
-        return access_error
-
     client = ClientApplication.objects.filter(client_id=client_id).first()
     if client is None:
         return error('Client application not found.', 404)
@@ -170,13 +134,9 @@ def rotate_client_keys(request, client_id):
     })
 
 
-@require_GET
+@staff_authenticated
 def overview_stats(request):
     """Provide dashboard metrics for Admin Overview panel."""
-    access_error = staff_access_error(request)
-    if access_error:
-        return access_error
-
     from django.contrib.auth import get_user_model
     from models.tokens import AccessToken, AuthorizationCode
     User = get_user_model()

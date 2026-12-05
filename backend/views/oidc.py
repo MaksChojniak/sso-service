@@ -6,8 +6,6 @@ from django.contrib.auth import authenticate, login
 from django.http import HttpResponseRedirect, JsonResponse
 from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from models.clients import ClientApplication
 from models.tokens import AccessToken, AuthorizationCode, RefreshToken
@@ -23,7 +21,6 @@ def get_issuer(request) -> str:
     return request.build_absolute_uri('/')[:-1]
 
 
-@require_GET
 def openid_configuration(request):
     """OIDC Discovery Endpoint: /.well-known/openid-configuration"""
     issuer = get_issuer(request)
@@ -43,7 +40,6 @@ def openid_configuration(request):
     })
 
 
-@require_GET
 def jwks(request):
     """OIDC JWKS Endpoint: /oidc/.well-known/jwks.json"""
     client_id = request.GET.get('client_id')
@@ -61,7 +57,6 @@ def jwks(request):
     return JsonResponse({'keys': keys})
 
 
-@require_http_methods(['GET', 'POST'])
 def authorize(request):
     """OIDC Authorization Endpoint: /oidc/authorize"""
     client_id = request.GET.get('client_id') or request.POST.get('client_id')
@@ -117,8 +112,6 @@ def authorize(request):
     return HttpResponseRedirect(f"{redirect_uri}?{urlencode(query_params)}")
 
 
-@csrf_exempt
-@require_POST
 def token(request):
     """OIDC Token Endpoint: /oidc/token"""
     grant_type = request.POST.get('grant_type')
@@ -248,7 +241,6 @@ def token(request):
     return JsonResponse({'error': 'unsupported_grant_type'}, status=400)
 
 
-@require_GET
 def userinfo(request):
     """OIDC UserInfo Endpoint: /oidc/userinfo"""
     auth_header = request.headers.get('Authorization', '')

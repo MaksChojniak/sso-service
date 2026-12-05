@@ -1,4 +1,5 @@
 from django.http import HttpResponseNotAllowed
+from django.views.decorators.csrf import csrf_exempt
 
 from views.oidc import (
     authorize,
@@ -23,6 +24,7 @@ def handle_oidc_authorize(request):
     return HttpResponseNotAllowed(['GET', 'POST'])
 
 
+@csrf_exempt
 def handle_oidc_token(request):
     """POST /oidc/token"""
     if request.method == 'POST':
