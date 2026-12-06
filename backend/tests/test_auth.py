@@ -1,5 +1,6 @@
 import json
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
 
@@ -7,6 +8,10 @@ User = get_user_model()
 
 
 class AuthViewsTests(TestCase):
+    def setUp(self):
+        # The rate limiter's counters live in the cache, which outlives a single test.
+        cache.clear()
+
     def post_json(self, url, data):
         return self.client.post(
             url,
@@ -46,6 +51,17 @@ class AuthViewsTests(TestCase):
         res = self.post_json(url, payload)
         self.assertEqual(res.status_code, 400)
         self.assertIn('email', res.json()['errors'])
+
+    def test_register_allows_emails_with_the_same_local_part(self):
+        url = reverse('auth-register')
+        for email in ('jan@a.example', 'jan@b.example'):
+            res = self.client_class().post(
+                url,
+                data=json.dumps({'email': email, 'password': 'StrongPassword123!'}),
+                content_type='application/json',
+            )
+            self.assertEqual(res.status_code, 201, email)
+        self.assertEqual(User.objects.filter(username='jan').count(), 2)
 
     def test_register_enforces_password_validators(self):
         url = reverse('auth-register')
@@ -99,7 +115,6 @@ class AuthViewsTests(TestCase):
         self.assertEqual(admin_res.json()['status'], 'authenticated')
 
     def test_rate_limiting_on_login(self):
-        from django.core.cache import cache
         cache.clear()
 
         login_url = reverse('auth-login')

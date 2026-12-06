@@ -21,6 +21,13 @@ class SSOUserManager(BaseUserManager):
 
 
 class SSOUser(AbstractUser):
+    # Users sign in with their email, which is unique; the username (by default the part of the
+    # email before the @) is only a display name, so jan@a.com and jan@b.com can both register.
+    username = models.CharField(
+        'username',
+        max_length=150,
+        validators=[AbstractUser.username_validator],
+    )
     email = models.EmailField(unique=True)
     phone_number = models.CharField(max_length=20, blank=True, default='')
     country = models.CharField(max_length=2, blank=True, default='')
