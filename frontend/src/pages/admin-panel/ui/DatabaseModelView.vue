@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { copyToClipboard } from '@/shared/lib/copy-to-clipboard'
+import { rowAsJson } from './row-json'
 import type { DatabaseColumn } from './types'
 
 const props = defineProps<{
@@ -311,6 +312,17 @@ async function copyCell(cellId: string, value: unknown) {
                   {{ formatCellValue(row[col.key]) }}
                 </code>
                 <button
+                  v-if="col.key === pkName"
+                  class="inline-copy-btn"
+                  type="button"
+                  :aria-label="`Copy the whole ${modelLabel} row as JSON`"
+                  title="Copy the whole row as JSON"
+                  @click.stop="copyCell(`${rowIdx}-${col.key}`, rowAsJson(row, columns))"
+                >
+                  {{ copiedCellId === `${rowIdx}-${col.key}` ? 'Copied' : 'Copy row' }}
+                </button>
+                <button
+                  v-else
                   class="inline-copy-btn"
                   type="button"
                   :aria-label="`Copy ${col.label}`"
@@ -843,6 +855,7 @@ async function copyCell(cellId: string, value: unknown) {
   font-size: 10px;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
   transition: opacity 120ms ease, background 120ms ease;
 }
 

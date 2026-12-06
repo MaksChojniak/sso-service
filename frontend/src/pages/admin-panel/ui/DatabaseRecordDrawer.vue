@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { copyToClipboard } from '@/shared/lib/copy-to-clipboard'
+import { rowAsJson } from './row-json'
 import type { DatabaseColumn, DatabaseFormField } from './types'
 
 const props = defineProps<{
@@ -274,6 +275,20 @@ function fieldTypeLabel(field: DatabaseFormField): string {
                       @click="copyValue(col.key, row[col.key])"
                     >
                       {{ copiedKey === col.key ? 'Copied' : 'Copy' }}
+                    </button>
+                  </div>
+                </template>
+                <template v-else-if="col.key === pkName">
+                  <div class="detail-inline-copy">
+                    <code class="detail-code">{{ String(row[col.key]) }}</code>
+                    <button
+                      class="copy-chip"
+                      type="button"
+                      :aria-label="`Copy the whole ${modelLabel} row as JSON`"
+                      title="Copy the whole row as JSON"
+                      @click="copyValue(col.key, rowAsJson(row, columns))"
+                    >
+                      {{ copiedKey === col.key ? 'Copied' : 'Copy row' }}
                     </button>
                   </div>
                 </template>
