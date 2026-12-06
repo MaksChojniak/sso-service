@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiRequest } from '@/shared/api/client'
+import { copyToClipboard } from '@/shared/lib/copy-to-clipboard'
 import ConfirmDeleteModal from './ConfirmDeleteModal.vue'
 import DatabaseModelView from './DatabaseModelView.vue'
 import DatabaseRecordDrawer from './DatabaseRecordDrawer.vue'
@@ -63,15 +64,11 @@ const clients = ref<ClientApp[]>([])
 const copiedClientId = ref('')
 
 async function copyClientId(clientId: string) {
-  try {
-    await navigator.clipboard.writeText(clientId)
-    copiedClientId.value = clientId
-    setTimeout(() => {
-      if (copiedClientId.value === clientId) copiedClientId.value = ''
-    }, 1500)
-  } catch {
-    /* clipboard unavailable */
-  }
+  if (!(await copyToClipboard(clientId))) return
+  copiedClientId.value = clientId
+  setTimeout(() => {
+    if (copiedClientId.value === clientId) copiedClientId.value = ''
+  }, 1500)
 }
 const isLoading = ref(true)
 const newClientModalOpen = ref(false)
@@ -108,12 +105,7 @@ function closeNewClientModal() {
 }
 
 async function copySecret() {
-  try {
-    await navigator.clipboard.writeText(generatedSecret.value)
-    secretCopied.value = true
-  } catch {
-    /* clipboard unavailable */
-  }
+  secretCopied.value = await copyToClipboard(generatedSecret.value)
 }
 
 const databaseModels = ref<DatabaseModelSummary[]>([])

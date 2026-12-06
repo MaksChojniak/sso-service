@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { copyToClipboard } from '@/shared/lib/copy-to-clipboard'
 import type { DatabaseColumn, DatabaseFormField } from './types'
 
 const props = defineProps<{
@@ -150,17 +151,12 @@ function isCodeLikeColumn(key: string): boolean {
 
 async function copyValue(key: string, value: unknown) {
   const text = value === null || value === undefined ? '' : String(value)
-  if (!text || !navigator.clipboard) return
-  try {
-    await navigator.clipboard.writeText(text)
-    copiedKey.value = key
-    if (copyTimeout) clearTimeout(copyTimeout)
-    copyTimeout = setTimeout(() => {
-      copiedKey.value = null
-    }, 1600)
-  } catch {
-    // Clipboard unavailable
-  }
+  if (!text || !(await copyToClipboard(text))) return
+  copiedKey.value = key
+  if (copyTimeout) clearTimeout(copyTimeout)
+  copyTimeout = setTimeout(() => {
+    copiedKey.value = null
+  }, 1600)
 }
 
 function fieldTypeLabel(field: DatabaseFormField): string {

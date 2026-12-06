@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { copyToClipboard } from '@/shared/lib/copy-to-clipboard'
 import type { DatabaseColumn } from './types'
 
 const props = defineProps<{
@@ -135,17 +136,12 @@ function rowIdentifier(row: Record<string, unknown>, idx: number): string {
 
 async function copyCell(cellId: string, value: unknown) {
   const text = value === null || value === undefined ? '' : String(value)
-  if (!text || !navigator.clipboard) return
-  try {
-    await navigator.clipboard.writeText(text)
-    copiedCellId.value = cellId
-    if (copyTimer) clearTimeout(copyTimer)
-    copyTimer = setTimeout(() => {
-      copiedCellId.value = null
-    }, 1500)
-  } catch {
-    // Clipboard unavailable
-  }
+  if (!text || !(await copyToClipboard(text))) return
+  copiedCellId.value = cellId
+  if (copyTimer) clearTimeout(copyTimer)
+  copyTimer = setTimeout(() => {
+    copiedCellId.value = null
+  }, 1500)
 }
 </script>
 
