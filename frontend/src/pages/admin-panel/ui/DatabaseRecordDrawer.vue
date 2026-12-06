@@ -288,7 +288,7 @@ function fieldTypeLabel(field: DatabaseFormField): string {
                       title="Copy the whole row as JSON"
                       @click="copyValue(col.key, rowAsJson(row, columns))"
                     >
-                      {{ copiedKey === col.key ? 'Copied' : 'Copy row' }}
+                      {{ copiedKey === col.key ? 'Copied' : 'Copy' }}
                     </button>
                   </div>
                 </template>

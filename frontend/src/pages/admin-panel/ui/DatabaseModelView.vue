@@ -319,7 +319,7 @@ async function copyCell(cellId: string, value: unknown) {
                   title="Copy the whole row as JSON"
                   @click.stop="copyCell(`${rowIdx}-${col.key}`, rowAsJson(row, columns))"
                 >
-                  {{ copiedCellId === `${rowIdx}-${col.key}` ? 'Copied' : 'Copy row' }}
+                  {{ copiedCellId === `${rowIdx}-${col.key}` ? 'Copied' : 'Copy' }}
                 </button>
                 <button
                   v-else
