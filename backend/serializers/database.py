@@ -5,16 +5,7 @@ import uuid
 from django.db import models
 from django.utils.text import capfirst
 
-from services.database import MASKED_FIELDS, can_create_rows, get_editable_fields, get_visible_fields
-
-
-def _mask_value(value):
-    text = str(value)
-    if not text:
-        return ''
-    if len(text) <= 12:
-        return '••••'
-    return f'{text[:8]}…{text[-4:]}'
+from services.database import can_create_rows, get_editable_fields, get_visible_fields
 
 
 def _field_value(obj, field):
@@ -25,8 +16,6 @@ def _field_value(obj, field):
     value = getattr(obj, field.name, None)
     if value is None:
         return None
-    if field.name in MASKED_FIELDS:
-        return _mask_value(value)
     if isinstance(value, (datetime.datetime, datetime.date)):
         return value.isoformat()
     if isinstance(value, uuid.UUID):

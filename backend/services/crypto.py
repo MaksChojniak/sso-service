@@ -1,5 +1,6 @@
 import base64
 import datetime
+import hashlib
 import secrets
 
 from cryptography import x509
@@ -26,6 +27,24 @@ def hash_client_secret(secret):
 def verify_client_secret(secret, hashed):
     """Verify *secret* against a previously hashed value."""
     return check_password(secret, hashed)
+
+
+# ---------------------------------------------------------------------------
+# Authorization codes, access and refresh tokens
+# ---------------------------------------------------------------------------
+
+def generate_token():
+    """Return a random URL-safe authorization code or token (256 bits)."""
+    return secrets.token_urlsafe(32)
+
+
+def hash_token(token):
+    """Return the SHA-256 hex digest under which *token* is stored and looked up.
+
+    Tokens are random 256-bit values, so unlike passwords they need no salt or slow hash:
+    the digest is enough to make a leaked database useless for calling the API.
+    """
+    return hashlib.sha256(token.encode('utf-8')).hexdigest()
 
 
 # ---------------------------------------------------------------------------

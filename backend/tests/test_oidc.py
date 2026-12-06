@@ -7,10 +7,10 @@ from django.test import TestCase
 from django.urls import reverse
 
 from models.clients import ClientApplication
-from models.tokens import AccessToken, AuthorizationCode
+from models.tokens import AccessToken, AuthorizationCode, RefreshToken
 from services.crypto import (
     generate_client_secret, generate_rsa_keypair, generate_self_signed_cert,
-    hash_client_secret, private_key_to_pem,
+    generate_token, hash_client_secret, hash_token, private_key_to_pem,
 )
 
 
@@ -36,6 +36,26 @@ class OIDCFlowTests(TestCase):
             signing_key_pem=private_key_to_pem(self.key),
             signing_cert_pem=generate_self_signed_cert(self.key, 'Test App'),
         )
+
+    def create_auth_code(self, **fields):
+        """Store an authorization code for the test client; return its plain value."""
+        code = generate_token()
+        AuthorizationCode.objects.create(
+            code_hash=hash_token(code),
+            client=self.client_app,
+            user=self.user,
+            redirect_uri='https://app.example.com/callback',
+            **fields,
+        )
+        return code
+
+    def create_access_token(self, **fields):
+        """Store an access token for the test client and user; return its plain value."""
+        token = generate_token()
+        AccessToken.objects.create(
+            token_hash=hash_token(token), client=self.client_app, user=self.user, **fields,
+        )
+        return token
 
     def test_discovery_and_jwks(self):
         disc_res = self.client.get(reverse('oidc-discovery'))
@@ -90,6 +110,18 @@ class OIDCFlowTests(TestCase):
         self.assertIn('id_token', tokens)
         self.assertIn('refresh_token', tokens)
 
+        # Only hashes are stored, never the codes and tokens handed to the client
+        self.assertTrue(AuthorizationCode.objects.filter(code_hash=hash_token(code)).exists())
+        self.assertTrue(AccessToken.objects.filter(token_hash=hash_token(tokens['access_token'])).exists())
+        self.assertTrue(RefreshToken.objects.filter(token_hash=hash_token(tokens['refresh_token'])).exists())
+        stored_values = [
+            *AuthorizationCode.objects.values_list('code_hash', flat=True),
+            *AccessToken.objects.values_list('token_hash', flat=True),
+            *RefreshToken.objects.values_list('token_hash', flat=True),
+        ]
+        for plain in (code, tokens['access_token'], tokens['refresh_token']):
+            self.assertNotIn(plain, stored_values)
+
         # 4. Access /oidc/userinfo with AccessToken
         userinfo_url = reverse('oidc-userinfo')
         uinfo_res = self.client.get(
@@ -121,7 +153,7 @@ class OIDCFlowTests(TestCase):
         })
         self.assertEqual(response.status_code, 302)
         code = parse_qs(urlparse(response.url).query)['code'][0]
-        self.assertEqual(AuthorizationCode.objects.get(code=code).scope, 'openid email')
+        self.assertEqual(AuthorizationCode.objects.get(code_hash=hash_token(code)).scope, 'openid email')
 
     def test_unauthenticated_authorize_via_post_keeps_parameters_in_next(self):
         response = self.client.post(reverse('oidc-authorize'), {
@@ -154,27 +186,21 @@ class OIDCFlowTests(TestCase):
 
     def test_token_accepts_form_urlencoded_basic_credentials(self):
         self.client.force_login(self.user)
-        auth_code = AuthorizationCode.objects.create(
-            client=self.client_app,
-            user=self.user,
-            redirect_uri='https://app.example.com/callback',
-        )
+        code = self.create_auth_code()
         credentials = f'{self.client_app.client_id}:{self.plain_secret}'.replace('-', '%2D')
         basic = base64.b64encode(credentials.encode()).decode()
         response = self.client.post(reverse('oidc-token'), {
             'grant_type': 'authorization_code',
-            'code': auth_code.code,
+            'code': code,
             'redirect_uri': 'https://app.example.com/callback',
         }, HTTP_AUTHORIZATION=f'Basic {basic}')
         self.assertEqual(response.status_code, 200)
 
     def test_userinfo_accepts_post(self):
-        access_token = AccessToken.objects.create(
-            client=self.client_app, user=self.user, scope='openid email',
-        )
+        access_token = self.create_access_token(scope='openid email')
         response = self.client.post(
             reverse('oidc-userinfo'),
-            HTTP_AUTHORIZATION=f'Bearer {access_token.token}',
+            HTTP_AUTHORIZATION=f'Bearer {access_token}',
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['email'], 'alice@example.com')
@@ -207,25 +233,19 @@ class OIDCFlowTests(TestCase):
         self.assertEqual(bad_token.json()['error'], 'invalid_token')
 
     def test_userinfo_rejects_tokens_of_deactivated_client(self):
-        access_token = AccessToken.objects.create(
-            client=self.client_app, user=self.user, scope='openid email',
-        )
+        access_token = self.create_access_token(scope='openid email')
         self.client_app.is_active = False
         self.client_app.save(update_fields=['is_active'])
 
         response = self.client.get(
             reverse('oidc-userinfo'),
-            HTTP_AUTHORIZATION=f'Bearer {access_token.token}',
+            HTTP_AUTHORIZATION=f'Bearer {access_token}',
         )
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json()['error'], 'invalid_token')
 
     def test_code_of_deactivated_user_cannot_be_exchanged(self):
-        auth_code = AuthorizationCode.objects.create(
-            client=self.client_app,
-            user=self.user,
-            redirect_uri='https://app.example.com/callback',
-        )
+        code = self.create_auth_code()
         self.user.is_active = False
         self.user.save(update_fields=['is_active'])
 
@@ -233,9 +253,35 @@ class OIDCFlowTests(TestCase):
             'grant_type': 'authorization_code',
             'client_id': str(self.client_app.client_id),
             'client_secret': self.plain_secret,
-            'code': auth_code.code,
+            'code': code,
             'redirect_uri': 'https://app.example.com/callback',
         })
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()['error'], 'invalid_grant')
         self.assertFalse(AccessToken.objects.exists())
+
+    def test_refresh_token_grant_issues_new_access_token(self):
+        refresh_token = generate_token()
+        RefreshToken.objects.create(
+            token_hash=hash_token(refresh_token), client=self.client_app, user=self.user, scope='openid email',
+        )
+        response = self.client.post(reverse('oidc-token'), {
+            'grant_type': 'refresh_token',
+            'client_id': str(self.client_app.client_id),
+            'client_secret': self.plain_secret,
+            'refresh_token': refresh_token,
+        })
+        self.assertEqual(response.status_code, 200)
+        access_token = response.json()['access_token']
+        self.assertTrue(AccessToken.objects.filter(token_hash=hash_token(access_token)).exists())
+
+        userinfo = self.client.get(reverse('oidc-userinfo'), HTTP_AUTHORIZATION=f'Bearer {access_token}')
+        self.assertEqual(userinfo.json()['email'], 'alice@example.com')
+
+        hash_as_token = self.client.post(reverse('oidc-token'), {
+            'grant_type': 'refresh_token',
+            'client_id': str(self.client_app.client_id),
+            'client_secret': self.plain_secret,
+            'refresh_token': hash_token(refresh_token),
+        })
+        self.assertEqual(hash_as_token.status_code, 400)

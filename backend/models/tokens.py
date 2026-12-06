@@ -1,4 +1,3 @@
-import secrets
 from datetime import timedelta
 from django.conf import settings
 from django.db import models
@@ -6,7 +5,8 @@ from django.utils import timezone
 
 
 class AuthorizationCode(models.Model):
-    code = models.CharField(max_length=128, unique=True, default=secrets.token_urlsafe)
+    # SHA-256 of the code handed to the client; the code itself is never stored.
+    code_hash = models.CharField(max_length=64, unique=True)
     client = models.ForeignKey('core.ClientApplication', on_delete=models.CASCADE, related_name='auth_codes')
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='auth_codes')
     redirect_uri = models.URLField(max_length=500)
@@ -38,7 +38,8 @@ class AuthorizationCode(models.Model):
 
 
 class AccessToken(models.Model):
-    token = models.CharField(max_length=128, unique=True, default=secrets.token_urlsafe)
+    # SHA-256 of the token handed to the client; the token itself is never stored.
+    token_hash = models.CharField(max_length=64, unique=True)
     client = models.ForeignKey('core.ClientApplication', on_delete=models.CASCADE, related_name='access_tokens')
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='access_tokens')
     scope = models.CharField(max_length=255, default='openid')
@@ -63,7 +64,8 @@ class AccessToken(models.Model):
 
 
 class RefreshToken(models.Model):
-    token = models.CharField(max_length=128, unique=True, default=secrets.token_urlsafe)
+    # SHA-256 of the token handed to the client; the token itself is never stored.
+    token_hash = models.CharField(max_length=64, unique=True)
     access_token = models.OneToOneField(AccessToken, on_delete=models.SET_NULL, null=True, blank=True, related_name='refresh_token')
     client = models.ForeignKey('core.ClientApplication', on_delete=models.CASCADE, related_name='refresh_tokens')
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='refresh_tokens')

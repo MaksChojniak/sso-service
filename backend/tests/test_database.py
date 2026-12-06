@@ -178,6 +178,7 @@ class AdminDatabasePreviewTests(TestCase):
 
     def test_issued_credentials_cannot_be_rebound_or_created(self):
         auth_code = AuthorizationCode.objects.create(
+            code_hash='0' * 64,
             client=self.client_app,
             user=self.admin,
             redirect_uri='https://portal.example.com/callback',
@@ -188,6 +189,8 @@ class AdminDatabasePreviewTests(TestCase):
             data = self.client.get(f'/api/v1/admin/database/models/{model_key}').json()
             self.assertFalse(data['model']['create_allowed'])
             field_keys = {field['key'] for field in data['form_fields']}
+            column_keys = {column['key'] for column in data['columns']}
+            self.assertFalse({'code_hash', 'token_hash'} & column_keys)
             self.assertNotIn('user', field_keys)
             self.assertNotIn('client', field_keys)
 

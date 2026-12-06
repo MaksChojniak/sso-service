@@ -12,7 +12,7 @@ from django.db import transaction
 
 from models.clients import ClientApplication
 from models.tokens import AccessToken, AuthorizationCode, RefreshToken
-from .crypto import public_key_to_jwk, verify_client_secret
+from .crypto import generate_token, hash_token, public_key_to_jwk, verify_client_secret
 from .exceptions import (
     AuthorizationRedirectError, InvalidAuthorizationRequest, InvalidClient, InvalidGrant,
     InvalidOAuthRequest, InvalidToken, UnsupportedGrantType,
@@ -206,7 +206,9 @@ def validate_authorization_request(params):
 
 def issue_authorization_code(auth_request, user):
     """Create an authorization code for *user*; return the client redirect URL carrying it."""
-    auth_code = AuthorizationCode.objects.create(
+    code = generate_token()
+    AuthorizationCode.objects.create(
+        code_hash=hash_token(code),
         client=auth_request.client,
         user=user,
         redirect_uri=auth_request.redirect_uri,
@@ -215,7 +217,7 @@ def issue_authorization_code(auth_request, user):
         code_challenge=auth_request.code_challenge,
         code_challenge_method=auth_request.code_challenge_method,
     )
-    query_params = {'code': auth_code.code}
+    query_params = {'code': code}
     if auth_request.state:
         query_params['state'] = auth_request.state
     return _redirect_url(auth_request.redirect_uri, query_params)
@@ -224,6 +226,29 @@ def issue_authorization_code(auth_request, user):
 # ---------------------------------------------------------------------------
 # Token endpoint
 # ---------------------------------------------------------------------------
+
+def _issue_tokens(client, user, scope, *, with_refresh_token):
+    """Create an access token (and optionally a refresh token); return their plain values.
+
+    Only hashes are stored, so this is the only place the plain tokens are available.
+    """
+    access_token = generate_token()
+    access_token_row = AccessToken.objects.create(
+        token_hash=hash_token(access_token), client=client, user=user, scope=scope,
+    )
+    tokens = {'access_token': access_token}
+    if with_refresh_token:
+        refresh_token = generate_token()
+        RefreshToken.objects.create(
+            token_hash=hash_token(refresh_token),
+            access_token=access_token_row,
+            client=client,
+            user=user,
+            scope=scope,
+        )
+        tokens['refresh_token'] = refresh_token
+    return tokens
+
 
 def authenticate_client(client_id, client_secret):
     if not client_id:
@@ -258,7 +283,7 @@ def _exchange_authorization_code(client, *, code, redirect_uri, code_verifier, i
         raise InvalidOAuthRequest('Missing code')
 
     try:
-        auth_code = AuthorizationCode.objects.select_related('user').get(code=code, client=client)
+        auth_code = AuthorizationCode.objects.select_related('user').get(code_hash=hash_token(code), client=client)
     except AuthorizationCode.DoesNotExist as exc:
         raise InvalidGrant('Invalid authorization code') from exc
 
@@ -278,18 +303,12 @@ def _exchange_authorization_code(client, *, code, redirect_uri, code_verifier, i
     if not updated:
         raise InvalidGrant('Authorization code already used')
 
-    access_token = AccessToken.objects.create(client=client, user=auth_code.user, scope=auth_code.scope)
-    refresh_token = RefreshToken.objects.create(
-        access_token=access_token,
-        client=client,
-        user=auth_code.user,
-        scope=auth_code.scope,
-    )
+    tokens = _issue_tokens(client, auth_code.user, auth_code.scope, with_refresh_token=True)
     return {
-        'access_token': access_token.token,
+        'access_token': tokens['access_token'],
         'token_type': 'Bearer',
         'expires_in': ACCESS_TOKEN_LIFETIME,
-        'refresh_token': refresh_token.token,
+        'refresh_token': tokens['refresh_token'],
         'id_token': create_id_token(
             client=client,
             user=auth_code.user,
@@ -306,16 +325,16 @@ def _refresh_access_token(client, refresh_token, issuer):
         raise InvalidOAuthRequest('Missing refresh_token')
 
     try:
-        rt = RefreshToken.objects.select_related('user').get(token=refresh_token, client=client)
+        rt = RefreshToken.objects.select_related('user').get(token_hash=hash_token(refresh_token), client=client)
     except RefreshToken.DoesNotExist as exc:
         raise InvalidGrant('Invalid refresh token') from exc
 
     if rt.revoked or rt.is_expired or not rt.user.is_active:
         raise InvalidGrant('Refresh token expired or revoked')
 
-    access_token = AccessToken.objects.create(client=client, user=rt.user, scope=rt.scope)
+    tokens = _issue_tokens(client, rt.user, rt.scope, with_refresh_token=False)
     return {
-        'access_token': access_token.token,
+        'access_token': tokens['access_token'],
         'token_type': 'Bearer',
         'expires_in': ACCESS_TOKEN_LIFETIME,
         'id_token': create_id_token(client=client, user=rt.user, scope=rt.scope, issuer=issuer),
@@ -329,7 +348,7 @@ def _refresh_access_token(client, refresh_token, issuer):
 
 def userinfo_claims(token):
     try:
-        access_token = AccessToken.objects.select_related('user', 'client').get(token=token)
+        access_token = AccessToken.objects.select_related('user', 'client').get(token_hash=hash_token(token))
     except AccessToken.DoesNotExist as exc:
         raise InvalidToken('Invalid access token') from exc
 
