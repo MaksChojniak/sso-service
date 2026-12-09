@@ -10,10 +10,11 @@ CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
 
 # ---- build ----
 FROM base AS build
-ARG VITE_API_URL
-ENV VITE_API_URL=$VITE_API_URL
 RUN npm run build
 
 # ---- prod ----
-FROM nginx:alpine AS prod
-COPY --from=build /app/dist /usr/share/nginx/html
+# No web server: the external nginx serves the files. On deploy this image runs once and
+# copies the build into the host directory that nginx serves (see docker-compose.prod.yml).
+FROM busybox:stable AS prod
+COPY --from=build /app/dist /dist
+CMD ["sh", "-c", "mkdir -p /out && cp -a /dist/. /out/"]

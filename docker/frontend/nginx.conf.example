@@ -1,0 +1,50 @@
+# EXAMPLE ONLY: production nginx is configured outside this repo.
+# Shows roughly what the external nginx needs for sso-service. The nginx container must be
+# on the `proxy` Docker network and mount the directories that deploy.sh fills:
+#
+#   <DEPLOY_PATH>/public/frontend  ->  /srv/sso-service/frontend   (read-only)
+#   <DEPLOY_PATH>/public/static    ->  /srv/sso-service/static     (read-only)
+
+server {
+    listen 80;
+    server_name sso.example.com;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+    # Vue SPA build (vite). Unknown paths fall back to index.html for client-side routing.
+    root /srv/sso-service/frontend;
+    index index.html;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    # Hashed vite assets never change under the same name.
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+        try_files $uri =404;
+    }
+
+    # SPA admin sign-in page; without this the regex below would send it to Django admin,
+    # whose own sign-in page is /admin/login/ (trailing slash).
+    location = /admin/login {
+        try_files /index.html =404;
+    }
+
+    # Django static files (collectstatic), used by the Django admin.
+    location /static/ {
+        alias /srv/sso-service/static/;
+    }
+
+    # Backend: Django + gunicorn, reachable as sso-backend on the proxy network.
+    location ~ ^/(api|admin|oidc|\.well-known)/ {
+        proxy_pass http://sso-backend:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}

@@ -1,5 +1,4 @@
 DEV  = docker compose -f docker-compose.yml -f docker-compose.dev.yml
-PROD = docker compose -f docker-compose.yml -f docker-compose.prod.yml
 
 proxy-network:
 	docker network inspect proxy >/dev/null 2>&1 || docker network create proxy
@@ -24,8 +23,6 @@ dev-migrate:
 
 
 # PROD
-prod:
-	$(PROD) up -d --build
-
-prod-down:
-	$(PROD) down
+# Production is deployed by CI on a v* tag (.github/workflows/deploy.yml), which runs
+# deploy.sh on the server. To deploy or roll back by hand, on the server:
+#   IMAGE_TAG=v1.2.0 ./deploy.sh

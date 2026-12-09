@@ -19,6 +19,8 @@ CMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]
 
 # ---- prod ----
 FROM base AS prod
+# Admin static files, copied out on deploy for the external nginx (see docker-compose.prod.yml).
+RUN python manage.py collectstatic --noinput
 RUN useradd -m appuser && chown -R appuser /app
 USER appuser
 CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000"]

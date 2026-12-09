@@ -1,0 +1,69 @@
+# Production stack. Standalone: the server needs only this file, deploy.sh and the .env files.
+# Images are built by CI (.github/workflows/deploy.yml) and pulled from GHCR.
+#
+# Server layout (DEPLOY_PATH):
+#   docker-compose.prod.yml, deploy.sh   copied by CI on every deploy
+#   .env                                 IMAGE_TAG (written by deploy.sh), optional overrides below
+#   docker/postgres/.env                 POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD
+#   docker/backend/.env                  DJANGO_SECRET_KEY, DJANGO_ALLOWED_HOSTS, ...
+#   public/frontend, public/static       written on deploy, served by the external nginx
+name: sso-service
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file: ./docker/postgres/.env
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    image: ${IMAGE_PREFIX:-ghcr.io/makschojniak/sso-service}/backend:${IMAGE_TAG:?IMAGE_TAG is not set}
+    restart: unless-stopped
+    env_file:
+      - ./docker/postgres/.env
+      - ./docker/backend/.env
+    environment:
+      POSTGRES_HOST: db
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      default: {}
+      proxy:
+        aliases:
+          - sso-backend
+
+  # One-shot jobs run by deploy.sh (profile "publish"): copy the built files to the host
+  # directories that the external nginx serves. `docker compose up` does not start them.
+  frontend:
+    image: ${IMAGE_PREFIX:-ghcr.io/makschojniak/sso-service}/frontend:${IMAGE_TAG:?IMAGE_TAG is not set}
+    profiles: ["publish"]
+    restart: "no"
+    network_mode: none
+    volumes:
+      - ${FRONTEND_DIST_DIR:-./public/frontend}:/out
+
+  static:
+    image: ${IMAGE_PREFIX:-ghcr.io/makschojniak/sso-service}/backend:${IMAGE_TAG:?IMAGE_TAG is not set}
+    profiles: ["publish"]
+    restart: "no"
+    network_mode: none
+    user: root
+    command: ["sh", "-c", "mkdir -p /out && cp -a /app/staticfiles/. /out/"]
+    volumes:
+      - ${DJANGO_STATIC_DIR:-./public/static}:/out
+
+volumes:
+  postgres_data:
+
+networks:
+  default: {}
+  proxy:
+    name: proxy
+    external: true
