@@ -11,6 +11,15 @@ export IMAGE_TAG
 
 compose() { docker compose -f docker-compose.prod.yml "$@"; }
 
+# settings.py falls back to a public dev SECRET_KEY; with it anyone could forge sessions.
+secret_key=$(sed -n 's/^DJANGO_SECRET_KEY=//p' docker/backend/.env 2>/dev/null | tail -n 1)
+case "$secret_key" in
+    ''|django-insecure-*)
+        echo "ERROR: set a real DJANGO_SECRET_KEY in docker/backend/.env" >&2
+        exit 1 ;;
+esac
+unset secret_key
+
 echo "==> Deploying $IMAGE_TAG"
 
 if [ -n "${GHCR_TOKEN:-}" ]; then
